@@ -2,6 +2,18 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.4 (27 December 2026)
+
+### Better
+- **Lumen comes up right after sign-in.** Windows opens its startup apps one after the other, and Lumen could be the last, half a minute after the desktop. It now has a sign-in task of its own and does not wait for the others. If **Start Lumen with Windows** was on, this changes by itself the first time you open the new version.
+
+### Good to know
+- Lumen is therefore no longer under "Startup apps" in Windows' Task Manager. To turn it off, use **Start Lumen with Windows** in the sun menu.
+- The `Lumen.exe` of 0.3.3 was a test build by mistake. It does the same, but uses another internal name, so quit it before you open 0.3.4. Otherwise both run at once.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it once. Your settings and battery history stay.
+
 ## 0.3.3 (27 December 2026)
 
 ### Fixed

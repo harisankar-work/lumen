@@ -1789,6 +1789,13 @@ fn main() -> Result<()> {
                     let _ = CloseHandle(h);
                 }
             }
+            // The desktop is being set up at the same time. The taskbar has to be there first.
+            ("--signin", _) => {
+                let t = Instant::now();
+                while !taskbar_ready() && t.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
             ("--quit", _) => {
                 if let Some(h) = running() {
                     PostMessageW(Some(h), QUIT, WPARAM(0), LPARAM(0))?;
@@ -1840,6 +1847,7 @@ fn main() -> Result<()> {
         // Slow questions are asked elsewhere.
         std::thread::spawn(|| {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            sys::renew_autostart();
             let (mut n, mut last) = (0u32, None);
             let mut notes = Default::default();
             let mut uses = Default::default();

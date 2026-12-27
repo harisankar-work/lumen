@@ -646,17 +646,68 @@ pub fn set_startup(s: &Startup, on: bool) -> bool {
     b[0] = if on { 2 } else { 3 };
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(format!("{APPROVED}{}", s.key)), &HSTRING::from(&s.name), REG_BINARY.0, Some(b.as_ptr() as _), 12).is_ok() }
 }
-pub fn autostart() -> bool {
+/// Lumen starts from a task of its own at sign-in. What is in Windows' startup list is started one
+/// after the other, some of it half a minute after the desktop is there.
+fn tasks() -> Result<windows::Win32::System::TaskScheduler::ITaskFolder> {
+    use windows::Win32::System::{Com::*, TaskScheduler::*, Variant::VARIANT};
+    unsafe {
+        let s: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        let no = VARIANT::default();
+        s.Connect(&no, &no, &no, &no)?;
+        s.GetFolder(&BSTR::from("\\"))
+    }
+}
+fn task_name() -> BSTR {
+    BSTR::from(unsafe { crate::win::APP.to_string() }.unwrap_or_default())
+}
+fn add_task() -> Result<()> {
+    use windows::Win32::System::{Com::*, TaskScheduler::*, Variant::VARIANT};
+    unsafe {
+        let s: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        let no = VARIANT::default();
+        s.Connect(&no, &no, &no, &no)?;
+        let d = s.NewTask(0)?;
+        d.RegistrationInfo()?.SetDescription(&BSTR::from("Opens Lumen at sign-in. To turn it off, use Lumen's own menu."))?;
+        let me = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").unwrap_or_default());
+        let t: ILogonTrigger = d.Triggers()?.Create(TASK_TRIGGER_LOGON)?.cast()?;
+        t.SetUserId(&BSTR::from(me))?;
+        let a: IExecAction = d.Actions()?.Create(TASK_ACTION_EXEC)?.cast()?;
+        a.SetPath(&BSTR::from(format!("\"{}\"", std::env::current_exe().unwrap_or_default().display())))?;
+        a.SetArguments(&BSTR::from("--signin"))?;
+        // Otherwise it would not start on battery, end after three days, and run behind the others.
+        let o = d.Settings()?;
+        o.SetDisallowStartIfOnBatteries(VARIANT_FALSE)?;
+        o.SetStopIfGoingOnBatteries(VARIANT_FALSE)?;
+        o.SetExecutionTimeLimit(&BSTR::from("PT0S"))?;
+        o.SetPriority(4)?;
+        tasks()?.RegisterTaskDefinition(&task_name(), &d, TASK_CREATE_OR_UPDATE.0, &no, &no, TASK_LOGON_INTERACTIVE_TOKEN, &no)?;
+    }
+    Ok(())
+}
+fn listed() -> bool {
     reg_bytes(HKEY_CURRENT_USER, RUN, "Lumen").is_some()
+}
+pub fn autostart() -> bool {
+    listed() || tasks().and_then(|f| unsafe { f.GetTask(&task_name()) }).is_ok()
 }
 pub fn set_autostart(on: bool) {
     unsafe {
-        if on {
+        if on && add_task().is_err() {
             let v = wide(&format!("\"{}\"", std::env::current_exe().unwrap_or_default().display()));
             let _ = RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Lumen"), REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2);
-        } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Lumen"));
+            return;
         }
+        if !on {
+            let _ = tasks().and_then(|f| f.DeleteTask(&task_name(), 0));
+        }
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Lumen"));
+    }
+}
+/// Up to 0.3.3 it was in the startup list. If it is, and has not been switched off there, move it.
+pub fn renew_autostart() {
+    let off = reg_bytes(HKEY_CURRENT_USER, &format!("{APPROVED}Run"), "Lumen").is_some_and(|b| b.first().is_some_and(|b| b & 1 == 1));
+    if listed() && !off {
+        set_autostart(true);
     }
 }
 

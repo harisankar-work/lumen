@@ -391,6 +391,10 @@ pub fn hide_taskbar() -> bool {
     keep_hidden();
     true
 }
+/// Whether Explorer has got as far as showing its taskbar.
+pub fn taskbar_ready() -> bool {
+    bars().into_iter().any(|h| unsafe { IsWindowVisible(h).as_bool() })
+}
 pub fn keep_hidden() {
     for h in bars() {
         unsafe {

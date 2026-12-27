@@ -81,6 +81,7 @@ Get-FileHash .\Lumen.exe
 - **In full screen:** the bar is hidden. Rest the pointer at the upper edge for a moment and it slides down.
 - **Hide the bar all the time:** sun icon, then **Always hide the top bar until needed**.
 - **Hide the Dock:** sun icon, then **Always hide the Dock until needed**. Without the tick it always stays, and maximised windows end above it.
+- **Start with Windows:** sun icon, then **Start Lumen with Windows**. This makes a sign-in task called `Lumen`; clicking it again removes the task.
 - **Turn the glass off:** sun icon, then **Liquid glass**. Everything becomes solid and plain.
 - **Quit:** sun icon, then **Quit Lumen, back to Windows taskbar**. It is also in the menu when you right-click the empty part of the top bar or the dock's own buttons, or type "quit" in Search.
 
