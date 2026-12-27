@@ -68,3 +68,7 @@ The exe is then `target\release\lumen.exe`.
 ## Credits
 
 The glass is drawn with three MIT-licensed crates from [Smooth](https://github.com/fursonek/smooth); see [NOTICE.md](NOTICE.md). The battery card was inspired by the design of [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor); none of its code is used.
+
+## Licence
+
+[MIT](LICENSE). The crates in `vendor/` keep their own licences, which are in their folders.
