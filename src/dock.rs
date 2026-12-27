@@ -495,7 +495,7 @@ impl Dock {
         }
     }
     /// Whether it should be in sight. Returns when to ask again.
-    pub fn decide(&mut self, ui: &Ui, wins: &[Win], always_hide: bool) -> Result<()> {
+    pub fn decide(&mut self, ui: &Ui, always_hide: bool) -> Result<()> {
         if self.inside || self.preview.shown || self.drag.is_some() || self.called.is_some_and(|t| t.elapsed() < Duration::from_millis(4200)) {
             return self.conceal(ui, false);
         }
@@ -511,8 +511,11 @@ impl Dock {
         if !self.hidden && y >= s.y && x >= s.x && x < s.right() {
             return Ok(());
         }
-        let covered = wins.iter().any(|w| !w.minimized && (w.rect.0 as f32) < s.right() && w.rect.2 as f32 > s.x && (w.rect.1 as f32) < s.bottom() && w.rect.3 as f32 > s.y + 2.0);
-        self.conceal(ui, always_hide || covered)
+        self.conceal(ui, always_hide)
+    }
+    /// How much of the screen's lower end is kept free for it.
+    pub fn room(ui: &Ui) -> f32 {
+        ((TALL + FOOT + 5.0) * ui.scale).round()
     }
 
     fn at(&self, x: f32) -> Option<usize> {

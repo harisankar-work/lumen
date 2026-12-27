@@ -2,6 +2,17 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.3 (27 December 2026)
+
+### Fixed
+- **The Dock comes back when you turn off "Always hide the Dock until needed".** Before, it stayed hidden behind any window that reached the lower end of the screen. Now it stays in sight, and maximised windows end above it.
+
+### Good to know
+- To give apps the whole height of the screen, turn on **Always hide the Dock until needed** in the sun menu. The Dock then comes when the pointer touches the lower edge.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it. Your settings and battery history stay.
+
 ## 0.3.2 (27 December 2026)
 
 ### Better

@@ -247,6 +247,8 @@ struct Lumen {
     tracked: isize,
     high: u16,
     taskbar_away: bool,
+    /// The strip other windows keep off, for the Dock.
+    kept: Option<RECT>,
     /// Whether somebody looks out for the pointer at the upper edge.
     calling: bool,
     after: Vec<Box<dyn FnOnce()>>,
@@ -342,6 +344,7 @@ impl Lumen {
             tracked: 0,
             high: 0,
             taskbar_away: false,
+            kept: None,
             calling: false,
             after: vec![],
             trim_at: Some(Instant::now() + Duration::from_secs(4)),
@@ -356,6 +359,7 @@ impl Lumen {
         if !l.conf.keep_taskbar {
             l.taskbar(true);
         }
+        l.room();
         l.looked(wins)?;
         batt::start(|c| send(Msg::Cells(c)));
         play::start(|s| send(Msg::Songs(s)));
@@ -365,6 +369,41 @@ impl Lumen {
             SetTimer(Some(home), SLOW, 1000, None);
         }
         Ok(l)
+    }
+    /// While the Dock stays in sight, other windows end above it, as they do above a taskbar.
+    fn room(&mut self) {
+        use windows::Win32::UI::Shell::*;
+        if self.conf.auto_hide {
+            self.give_back();
+            return self.soon();
+        }
+        let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.home, uCallbackMessage: bar::APPBAR, uEdge: ABE_BOTTOM, ..Default::default() };
+        let (a, h) = (self.screens[self.dock_on].area, dock::Dock::room(&self.dock_ui) as i32);
+        let whole = RECT { left: a.x as i32, top: a.bottom() as i32 - h, right: a.right() as i32, bottom: a.bottom() as i32 };
+        let (was, away) = (self.kept, self.taskbar_away);
+        tray::aside(|| unsafe {
+            if was.is_none() {
+                SHAppBarMessage(ABM_NEW, &mut d);
+            }
+            d.rc = whole;
+            SHAppBarMessage(ABM_QUERYPOS, &mut d);
+            // Above Windows' taskbar, if that is there.
+            d.rc = if away { whole } else { RECT { top: d.rc.bottom - h, ..d.rc } };
+            if was != Some(d.rc) {
+                self.kept = Some(d.rc);
+                SHAppBarMessage(ABM_SETPOS, &mut d);
+            }
+        });
+        self.soon();
+    }
+    fn give_back(&mut self) {
+        use windows::Win32::UI::Shell::*;
+        if self.kept.take().is_some() {
+            let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.home, ..Default::default() };
+            tray::aside(|| unsafe {
+                SHAppBarMessage(ABM_REMOVE, &mut d);
+            });
+        }
     }
     fn taskbar(&mut self, away: bool) {
         if away {
@@ -462,9 +501,13 @@ impl Lumen {
             }
         }
         let on = &self.screens[self.dock_on];
-        let bottom = if self.taskbar_away { on.area.bottom() } else { floor(on) };
+        let bottom = match self.kept {
+            _ if self.taskbar_away => on.area.bottom(),
+            Some(r) => r.bottom as f32,
+            None => floor(on),
+        };
         self.dock.update(&mut self.dock_ui, &self.pins, &self.wins, &self.alive, bottom, self.front)?;
-        self.dock.decide(&self.dock_ui, &self.wins, self.conf.auto_hide)?;
+        self.dock.decide(&self.dock_ui, self.conf.auto_hide)?;
         self.badges()?;
         if let Some(t) = tray::news() {
             let pics = t.iter().filter_map(|i| i.pic.as_ref().map(|(n, px)| (smooth_compose::Bitmap::new(*n, *n, px.clone()), i.tip.clone()))).collect();
@@ -569,6 +612,7 @@ impl Lumen {
         self.dock_ui = self.ui.on(self.screens[k])?;
         let old = std::mem::replace(&mut self.dock, dock::Dock::new(&self.dock_ui)?);
         self.dock_on = k;
+        self.room();
         unsafe {
             let _ = DestroyWindow(old.input);
             windows::Win32::UI::Shell::DragAcceptFiles(self.dock.input, true);
@@ -731,7 +775,7 @@ impl Lumen {
             FAST if self.menu.shown => {}
             FAST => {
                 self.dock.tick(&self.dock_ui)?;
-                self.dock.decide(&self.dock_ui, &self.wins, self.conf.auto_hide)?;
+                self.dock.decide(&self.dock_ui, self.conf.auto_hide)?;
                 if let Some((n, q)) = self.spot.due() {
                     std::thread::spawn(move || {
                         unsafe {
@@ -877,11 +921,14 @@ impl Lumen {
             Do::HideTaskbar(on) => {
                 self.conf.keep_taskbar = !on;
                 self.taskbar(on);
+                self.room();
                 self.save();
             }
             Do::AutoHide(on) => {
                 self.conf.auto_hide = on;
                 self.save();
+                self.room();
+                self.looked(self.wins.clone())?;
             }
             Do::HideBar(on) => {
                 self.conf.hide_bar = on;
@@ -1251,6 +1298,7 @@ impl Lumen {
                     return Ok(None);
                 }
                 WM_DISPLAYCHANGE => self.changed(),
+                bar::APPBAR => self.room(),
                 _ => return Ok(None),
             }
             return Ok(Some(0));
@@ -1833,6 +1881,7 @@ fn main() -> Result<()> {
                 for t in &l.tops {
                     t.bar.reserve(&t.ui, false);
                 }
+                l.give_back();
                 l.save();
                 // Windows frees all of it anyway. Left in place it would be taken apart while
                 // the process is already being closed, and that crashes.
