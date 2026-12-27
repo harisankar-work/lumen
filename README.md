@@ -4,6 +4,8 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 
 [**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest)
 
+![Lumen's menu bar and dock](docs/desktop.png)
+
 ## What is in it
 
 | Part | What it does |
@@ -17,6 +19,26 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 | **Launchpad** | Every app on pages over the whole screen, with touchpad swipes |
 | **Quick Look** | Press Space on a file in Explorer to see pictures, PDFs, Word and Excel files, and videos |
 | **Calendar** | A month at a glance under the clock |
+
+## Pictures
+
+| Battery card | Control Centre | Calendar |
+| --- | --- | --- |
+| ![Battery card](docs/battery.png) | ![Control Centre](docs/control-centre.png) | ![Calendar](docs/calendar.png) |
+
+**Search**
+
+![Search converting 25 km to miles](docs/search.png)
+
+**Task manager**
+
+![Task manager](docs/task-manager.png)
+
+**Launchpad**
+
+![Launchpad](docs/launchpad.png)
+
+The pictures show the real app with sample data: the apps, devices, network and numbers are examples.
 
 ## Install
 
