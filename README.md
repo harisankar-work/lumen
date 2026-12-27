@@ -2,7 +2,7 @@
 
 A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid glass dock, a search field, a task manager and more, all in **one exe of about 1.6 MB** with nothing to install.
 
-[**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest)
+[**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest) · [What's new](CHANGELOG.md)
 
 ![Lumen's menu bar and dock](docs/desktop.png)
 
@@ -38,6 +38,16 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 
 ![Launchpad](docs/launchpad.png)
 
+**With the glass turned off**
+
+![Lumen without glass](docs/no-glass.png)
+
+**Settings and quitting**
+
+![The dock's menu, with the glass switch and Quit](docs/dock-menu.png)
+
+<img src="docs/menu.png" alt="The sun menu with all settings" width="400">
+
 The pictures show the real app with sample data: the apps, devices, network and numbers are examples.
 
 ## Install
@@ -57,13 +67,18 @@ Get-FileHash .\Lumen.exe
 - **Quick Look:** select a file and press `Space`. `Esc` closes it.
 - **Task manager:** in the menu under the sun icon, or open `Lumen.exe` a second time.
 - **Battery card:** click the battery. Right-click it for the Windows power settings.
-- **Quit:** sun icon, then **Quit Lumen**.
+- **Turn the glass off:** sun icon, then **Liquid glass**. Everything becomes solid and plain.
+- **Quit:** sun icon, then **Quit Lumen, back to Windows taskbar**. It is also in the menu when you right-click the empty part of the top bar or the dock's own buttons, or type "quit" in Search.
 
 ## Remove
 
 Quit Lumen, delete `Lumen.exe`, and delete the folder `%LOCALAPPDATA%\Lumen`, which holds its settings and battery history. If you turned on starting with Windows, turn that off first.
 
-Lumen can hide the Windows taskbar while it runs (sun menu, **Hide the Windows taskbar**) and brings it back when it quits. If the taskbar ever stays away:
+## If something goes wrong
+
+Lumen can hide the Windows taskbar while it runs (sun menu, **Hide the Windows taskbar**). A small helper watches over it and brings the taskbar back when Lumen quits, crashes or is force-closed. If Lumen freezes, the helper closes it and the taskbar is back in about 15 seconds.
+
+If the taskbar ever stays away, open Lumen and quit it, or run:
 
 ```powershell
 .\Lumen.exe --restore

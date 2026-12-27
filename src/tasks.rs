@@ -157,7 +157,11 @@ impl Tasks {
         let mut tall = 0.0;
         let scroll = self.scroll;
         let me = &*self;
+        let glass = ui.glass;
         self.page.paint(w, h, u, |p| {
+            if !glass {
+                p.fill(p.area(), 0.0, pal.solid);
+            }
             // A tint that keeps the numbers easy to read. It sets in slowly below the title bar,
             // which Windows draws and which has none.
             let tint = |a: f32| if pal.dark { rgb(0x0b0c12).alpha(a) } else { Color::WHITE.alpha(a) };

@@ -270,6 +270,9 @@ impl Spot {
         if score("calendar", &q) >= 80 {
             rows.push(row("Show calendar", "Lumen", Pic::Glyph('\u{E787}', 0xd94f45), Do::Calendar, 90));
         }
+        if q.len() > 2 && ["quit lumen", "exit lumen", "close lumen", "lumen", "windows taskbar", "taskbar"].iter().any(|n| score(n, &q) >= 80) {
+            rows.push(row("Quit Lumen", "Goes back to the Windows taskbar", Pic::Glyph('\u{E7E8}', 0x8a4b4b), Do::Exit, 96));
+        }
         if score("task manager", &q) >= 60 {
             rows.push(row("Task Manager", "Lumen", Pic::Glyph('\u{E9D9}', 0x4a4a58), Do::Tasks(0), 95));
         }

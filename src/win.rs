@@ -37,6 +37,7 @@ pub enum Do {
     Autostart(bool),
     GlassIcons(bool),
     Bend(bool),
+    Glass(bool),
     Order(Vec<sys::App>),
     Theme(u8),
     Keys(&'static [u16]),
@@ -126,6 +127,8 @@ pub struct Ui {
     pub screen: Rect,
     pub glass_icons: bool,
     pub bend: bool,
+    /// Off: plain, solid panels, for whoever does not like to look through them.
+    pub glass: bool,
     icons: HashMap<String, Option<Rc<Bitmap>>>,
     /// Who loads pictures without holding up the drawing.
     pub fetch: Option<std::sync::mpsc::Sender<String>>,
@@ -151,26 +154,26 @@ pub fn system_dark() -> bool {
 fn clear() -> bool {
     sys::reg_u32(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency") != Some(0)
 }
-fn style(gfx: &Rc<Gfx>, scale: f32, dark: bool) -> Result<GlassStyle> {
-    GlassStyle::new(gfx, if clear() { Backdrop::Live } else { Backdrop::Solid }, scale, if dark { 0.75 } else { 0.42 })
+fn style(gfx: &Rc<Gfx>, scale: f32, dark: bool, glass: bool) -> Result<GlassStyle> {
+    GlassStyle::new(gfx, if glass && clear() { Backdrop::Live } else { Backdrop::Solid }, scale, if dark { 0.75 } else { 0.42 })
 }
 
 impl Ui {
-    pub fn new(dark: bool) -> Result<Ui> {
+    pub fn new(dark: bool, glass: bool) -> Result<Ui> {
         unsafe {
             let gfx = Gfx::new()?;
             let scale = windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0;
             let screen = rect(0.0, 0.0, GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
-            Ok(Ui { style: style(&gfx, scale, dark)?, pal: palette(dark), gfx, scale, screen, glass_icons: true, bend: true, icons: HashMap::new(), fetch: None })
+            Ok(Ui { style: style(&gfx, scale, dark, glass)?, pal: palette(dark), gfx, scale, screen, glass_icons: true, bend: true, glass, icons: HashMap::new(), fetch: None })
         }
     }
     /// The transparency was switched since the glass was made.
     pub fn stale(&self) -> bool {
-        clear() != matches!(self.style.backdrop, Backdrop::Live)
+        (self.glass && clear()) != matches!(self.style.backdrop, Backdrop::Live)
     }
     pub fn theme(&mut self, dark: bool) -> Result<()> {
         self.pal = palette(dark);
-        self.style = style(&self.gfx, self.scale, dark)?;
+        self.style = style(&self.gfx, self.scale, dark, self.glass)?;
         Ok(())
     }
     pub fn icon(&mut self, what: &str) -> Option<Rc<Bitmap>> {
@@ -210,10 +213,13 @@ impl Ui {
     /// Colours for a piece of glass, with its shine.
     pub fn dress(&self, g: &Glass) -> Result<()> {
         g.style(&self.style, &self.pal)?;
-        g.gloss(if self.pal.dark { 1.0 } else { 1.9 }, self.scale)
+        g.gloss(if !self.glass { 0.0 } else if self.pal.dark { 1.0 } else { 1.9 }, self.scale)
     }
     /// What makes it look like a lens rather than a sheet: light caught along the edges.
     pub fn shine(&self, p: &Painter, a: Rect, radius: f32) {
+        if !self.glass {
+            return;
+        }
         let k = if self.pal.dark { 1.0 } else { 1.9 };
         let w = Color::WHITE;
         for (i, o) in [(1.0, 0.16), (2.0, 0.09), (3.5, 0.05), (5.5, 0.025)] {
@@ -317,14 +323,75 @@ pub fn restore_taskbar() {
     }
     let _ = std::fs::remove_file(note());
 }
-/// Runs as a second process: when the first one is gone, for whatever reason, the taskbar comes back.
+fn watched(pid: u32) -> HSTRING {
+    HSTRING::from(format!("Local\\Lumen guard {pid}"))
+}
+/// Whether somebody looks after this process.
+pub fn guarded(pid: u32) -> bool {
+    use windows::Win32::System::Threading::*;
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &watched(pid)).map(|h| drop(CloseHandle(h))).is_ok() }
+}
+/// Starts the guard and returns when it is there. A helper starts it and leaves, so that ending
+/// Lumen with everything it started does not end the guard as well.
+pub fn call_guard() -> bool {
+    let me = std::process::id();
+    guarded(me) || std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--call-guard", &me.to_string()]).status()).is_ok_and(|s| s.success())
+}
+pub fn start_guard(pid: u32) -> bool {
+    let Ok(mut g) = std::env::current_exe().and_then(|e| std::process::Command::new(e).args(["--guard", &pid.to_string()]).spawn()) else { return false };
+    for _ in 0..300 {
+        if guarded(pid) {
+            return true;
+        }
+        if !matches!(g.try_wait(), Ok(None)) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+/// Runs as a second process: when the first one is gone, for whatever reason, the taskbar comes
+/// back. One that no longer answers is ended first.
 pub fn guard(pid: u32) {
     use windows::Win32::System::Threading::*;
+    let mut code = 0;
+    let mut hung = false;
     unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
-            WaitForSingleObject(h, INFINITE);
+        let Ok(_there) = CreateMutexW(None, false, &watched(pid)) else { return };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return;
+        }
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut silent = 0;
+            while WaitForSingleObject(h, 2000) == WAIT_TIMEOUT {
+                let home = FindWindowW(APP, w!("Lumen Home")).unwrap_or_default();
+                let mut of = 0;
+                GetWindowThreadProcessId(home, Some(&mut of));
+                // Still starting, or already on its way out.
+                if of != pid {
+                    silent = 0;
+                    continue;
+                }
+                let ok = SendMessageTimeoutW(home, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 2000, None).0 != 0;
+                silent = if ok { 0 } else { silent + 1 };
+                if silent == 4 {
+                    hung = true;
+                    let _ = TerminateProcess(h, 1);
+                    WaitForSingleObject(h, 5000);
+                    break;
+                }
+            }
+            let _ = GetExitCodeProcess(h, &mut code);
             let _ = CloseHandle(h);
         }
     }
     restore_taskbar();
+    // 1: ended by hand. The other: the person signs out.
+    if hung || !matches!(code, 0 | 1 | 0x4001_0004) {
+        let t = if hung { "Lumen stopped responding and was closed." } else { "Lumen stopped because of a problem." };
+        let t = HSTRING::from(format!("{t}\n\nThe Windows taskbar is back. Open Lumen again?"));
+        if unsafe { MessageBoxW(None, &t, w!("Lumen"), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST) } == IDYES {
+            let _ = std::env::current_exe().and_then(|e| std::process::Command::new(e).spawn());
+        }
+    }
 }

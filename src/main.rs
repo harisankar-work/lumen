@@ -50,6 +50,7 @@ struct Config {
     auto_hide: bool,
     plain_icons: bool,
     flat_glass: bool,
+    no_glass: bool,
     no_look: bool,
     /// 0: like Windows, 1: dark, 2: light.
     theme: u8,
@@ -236,8 +237,8 @@ fn say(e: &Error) {
 impl Lumen {
     fn new(home: HWND) -> Result<Lumen> {
         let conf = Config::load();
-        let mut ui = Ui::new(conf.dark())?;
-        ui.glass_icons = !conf.plain_icons;
+        let mut ui = Ui::new(conf.dark(), !conf.no_glass)?;
+        ui.glass_icons = !conf.plain_icons && !conf.no_glass;
         ui.bend = !conf.flat_glass;
         let pins: Vec<App> = match &conf.pins {
             Some(p) => p.iter().map(|(launch, name)| App { id: launch.to_lowercase(), launch: launch.clone(), name: name.clone() }).collect(),
@@ -310,8 +311,7 @@ impl Lumen {
     fn taskbar(&mut self, away: bool) {
         if away {
             // The guard has to be there before anything is hidden.
-            let guard = std::env::current_exe().ok().and_then(|e| std::process::Command::new(e).args(["--guard", &std::process::id().to_string()]).spawn().ok());
-            self.taskbar_away = guard.is_some() && hide_taskbar();
+            self.taskbar_away = call_guard() && hide_taskbar();
             if self.taskbar_away {
                 if let Err(e) = tray::start() {
                     say(&e);
@@ -460,6 +460,10 @@ impl Lumen {
                 if self.batt.shown && self.panel_look % 4 == 0 {
                     batt::ask();
                 }
+                // Without the guard nothing stays hidden.
+                if self.taskbar_away && !guarded(std::process::id()) && !call_guard() {
+                    self.taskbar(false);
+                }
                 if self.taskbar_away {
                     keep_hidden();
                     tray::raise();
@@ -584,13 +588,20 @@ impl Lumen {
             }
             Do::GlassIcons(on) => {
                 self.conf.plain_icons = !on;
-                self.ui.glass_icons = on;
+                self.ui.glass_icons = on && self.ui.glass;
                 self.save();
                 self.theme()?;
             }
             Do::Bend(on) => {
                 self.conf.flat_glass = !on;
                 self.ui.bend = on;
+                self.save();
+                self.theme()?;
+            }
+            Do::Glass(on) => {
+                self.conf.no_glass = !on;
+                self.ui.glass = on;
+                self.ui.glass_icons = on && !self.conf.plain_icons;
                 self.save();
                 self.theme()?;
             }
@@ -667,7 +678,8 @@ impl Lumen {
             let ask = |t: PCWSTR| MessageBoxW(Some(home), t, w!("Lumen"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST) == IDYES;
             match p {
                 Power::Lock => drop(windows::Win32::System::Shutdown::LockWorkStation()),
-                Power::Sleep => drop(windows::Win32::System::Power::SetSuspendState(false, false, false)),
+                // Returns when the computer wakes up.
+                Power::Sleep => drop(std::thread::spawn(|| windows::Win32::System::Power::SetSuspendState(false, false, false))),
                 Power::Restart if ask(w!("Restart this computer now?")) => sys::launch("shutdown.exe", "/r /t 0"),
                 Power::Off if ask(w!("Shut down this computer now?")) => sys::launch("shutdown.exe", "/s /t 0"),
                 _ => {}
@@ -703,13 +715,24 @@ impl Lumen {
         self.act(d)
     }
     fn bar_click(&mut self, right: bool) -> Result<()> {
-        let Some((part, r)) = self.bar.part() else { return Ok(()) };
         let u = self.ui.scale;
-        let (x, y) = ((r.x * u) as i32, (bar::TALL * u) as i32);
+        let y = (bar::TALL * u) as i32;
+        let (part, x) = match self.bar.part() {
+            Some((p, r)) => (p, (r.x * u) as i32),
+            // The free part of the bar has the same menu as the sun.
+            None if right => {
+                let mut p = POINT::default();
+                unsafe {
+                    let _ = GetCursorPos(&mut p);
+                }
+                (Part::Logo, p.x)
+            }
+            None => return Ok(()),
+        };
         match part {
             Part::Logo => {
                 let t = |s: &str, d, k| Entry { ticked: k, ..entry(s, d) };
-                let m = vec![
+                let mut m = vec![
                     entry(if self.hotkey.is_empty() { "Search".into() } else { format!("Search\t{}", self.hotkey) }, Do::Search),
                     entry("Launchpad", Do::Pad),
                     entry("Task Manager", Do::Tasks(0)),
@@ -721,6 +744,7 @@ impl Lumen {
                     t("Start Lumen with Windows", Do::Autostart(!sys::autostart()), sys::autostart()),
                     line(),
                     t("Quick Look: Space shows a file", Do::QuickLook(self.conf.no_look), !self.conf.no_look),
+                    t("Liquid glass", Do::Glass(self.conf.no_glass), !self.conf.no_glass),
                     t("Glass app icons", Do::GlassIcons(self.conf.plain_icons), !self.conf.plain_icons),
                     t("Thick glass edges", Do::Bend(self.conf.flat_glass), !self.conf.flat_glass),
                     line(),
@@ -733,8 +757,11 @@ impl Lumen {
                     entry("Restart…", Do::Power(Power::Restart)),
                     entry("Shut down…", Do::Power(Power::Off)),
                     line(),
-                    entry("Quit Lumen", Do::Exit),
+                    entry("Quit Lumen, back to Windows taskbar", Do::Exit),
                 ];
+                if self.conf.no_glass {
+                    m.retain(|e| !matches!(e.does, Do::GlassIcons(_) | Do::Bend(_)));
+                }
                 self.menu(m, x, y, false)?;
             }
             Part::App => {
@@ -996,7 +1023,15 @@ impl Lumen {
                 }
                 WM_RBUTTONUP => {
                     let g = self.programs();
-                    let items = self.dock.menu(&g);
+                    let mut items = self.dock.menu(&g);
+                    if items.is_empty() {
+                        items = vec![
+                            Entry { ticked: self.conf.auto_hide, ..entry("Always hide the Dock until needed", Do::AutoHide(!self.conf.auto_hide)) },
+                            Entry { ticked: !self.conf.no_glass, ..entry("Liquid glass", Do::Glass(self.conf.no_glass)) },
+                            line(),
+                            entry("Quit Lumen, back to Windows taskbar", Do::Exit),
+                        ];
+                    }
                     self.dock.preview.hide()?;
                     let mut p = POINT::default();
                     unsafe {
@@ -1230,6 +1265,10 @@ fn with<T>(f: impl FnOnce(&mut Lumen) -> Result<T>) -> Option<T> {
 }
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Windows may end us as soon as this is answered.
+    if m == WM_ENDSESSION && w.0 != 0 {
+        restore_taskbar();
+    }
     if m == QUIT || (m == WM_ENDSESSION && w.0 != 0) || (m == WM_CLOSE && h.0 as isize == HOME.load(Relaxed)) {
         PostQuitMessage(0);
         return LRESULT(0);
@@ -1303,6 +1342,7 @@ fn main() -> Result<()> {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         let running = || FindWindowW(APP, w!("Lumen Home")).ok().filter(|h| !h.is_invalid());
         match (arg, pid) {
+            ("--call-guard", Some(p)) => std::process::exit(!start_guard(p) as i32),
             ("--guard", Some(p)) => {
                 guard(p);
                 return Ok(());
