@@ -582,7 +582,7 @@ impl Play {
                         p.image_fit(b, rect(r.x + 9.0, r.cy() - 10.0, 20.0, 20.0), 1.0);
                     }
                     p.text(o.title(), rect(r.x + 40.0, r.y, r.w - 120.0, r.h), ts(12.5, 500, pal.text));
-                    p.text(if o.playing { "Playing" } else { "Paused" }, rect(r.right() - 74.0, r.y, 64.0, r.h), tr(11.5, 400, if o.playing { pal.accent } else { pal.faint }));
+                    p.text(if o.playing { "Playing" } else { "Paused" }, rect(r.right() - 74.0, r.y, 64.0, r.h), tr(11.5, 400, if o.playing { link(pal) } else { pal.faint }));
                     hits.push((r, Hit::Other(i)));
                     y += 40.0;
                 }

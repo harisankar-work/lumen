@@ -204,7 +204,7 @@ impl Tasks {
                         p.text(&format!("{name}  ·  {}", bytes(sum)), rect(list.x + 4.0, y + 6.0, 400.0, 24.0), ts(13.0, 700, if pi == 0 { pal.warn } else { pal.text }));
                         if pi == 0 {
                             let r = rect(list.right() - 100.0, y + 6.0, 96.0, 24.0);
-                            p.text("Select all", r, tr(12.5, 600, if hot(&Hit::AllHidden) { pal.text } else { pal.accent }));
+                            p.text("Select all", r, tr(12.5, 600, if hot(&Hit::AllHidden) { pal.text } else { link(pal) }));
                             if list.contains(r.cx(), r.cy()) {
                                 hits.push((r, Hit::AllHidden));
                             }

@@ -217,7 +217,9 @@ impl Glass {
             Backdrop::Live => {
                 // Raw blur washes colours out; put some life back.
                 let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                let src = src.cast::<IGraphicsEffectSource>()?;
+                // White text has to stay readable over a white page.
+                let fx = if p.dark { Effect::saturation(Effect::calm(src, 0.38)?.cast()?, 1.55) } else { Effect::saturation(src, 1.35) };
                 let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                 brush.SetSourceParameter(h!("behind"), &c.CreateHostBackdropBrush()?)?;
                 self.backdrop.SetBrush(&brush)?;

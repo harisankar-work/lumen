@@ -128,7 +128,7 @@ impl Cal {
         let mut end = 0.0;
         self.page.paint(WIDE + SIDE * 2.0, HIGH + TOP + SIDE, ui.scale, |p| {
             let (x, y) = (SIDE + 14.0, TOP + 14.0);
-            p.text(&date(now.0, now.1, now.2, w!("dddd")), rect(x + 4.0, y, 230.0, 18.0), ts(13.0, 600, pal.accent));
+            p.text(&date(now.0, now.1, now.2, w!("dddd")), rect(x + 4.0, y, 230.0, 18.0), ts(13.0, 600, link(pal)));
             p.text(&date(now.0, now.1, now.2, w!("d MMMM yyyy")), rect(x + 4.0, y + 18.0, 250.0, 28.0), ts(20.0, 600, pal.text));
             let y = y + 58.0;
             p.fill(rect(x, y, CELL * 7.0, 1.0), 0.0, pal.line);
@@ -169,7 +169,7 @@ impl Cal {
             let y = y + rows as f32 * 34.0 + 8.0;
             let b = rect(x, y, CELL * 7.0, 34.0);
             p.fill(b, 12.0, if hover == Some(Hit::Notes) { pal.track } else { pal.card });
-            p.text("Windows notifications", b, tc(12.5, 500, pal.accent));
+            p.text("Windows notifications", b, tc(12.5, 500, link(pal)));
             hits.push((b, Hit::Notes));
             end = b.bottom() + 14.0;
         })?;

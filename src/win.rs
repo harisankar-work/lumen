@@ -35,6 +35,7 @@ pub enum Do {
     Power(Power),
     HideTaskbar(bool),
     AutoHide(bool),
+    HideBar(bool),
     Autostart(bool),
     GlassIcons(bool),
     Bend(bool),
@@ -223,6 +224,10 @@ pub fn palette(dark: bool) -> Palette {
         p.rim = Color::WHITE.alpha(0.95);
     }
     p
+}
+/// For small coloured words: on dark glass the usual blue is too dark for them.
+pub fn link(p: Palette) -> Color {
+    if p.dark { p.accent.mix(Color::WHITE, 0.38) } else { p.accent }
 }
 pub fn system_dark() -> bool {
     sys::reg_u32(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") != Some(1)

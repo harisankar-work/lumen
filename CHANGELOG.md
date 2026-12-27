@@ -2,6 +2,22 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.1 (27 December 2026)
+
+### New
+- **The bar in full screen.** Rest the pointer at the upper edge for a moment and the bar slides down over the video or app, with volume, Wi-Fi, Bluetooth and everything else. Move away and it goes again.
+- **Always hide the top bar until needed.** A new choice in the sun menu, off by default. Apps then use the whole height of the screen.
+
+### Better
+- In the dark theme, the glass stays readable over white pages. Before, white text lay on light grey.
+
+### Good to know
+- In a full-screen browser the bar covers the tabs while the pointer rests at the very top. Move down a little and it goes away.
+- Not yet tested with games. The bar does not come while a game hides the pointer or has the screen to itself.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it. Your settings and battery history stay.
+
 ## 0.3.0 (27 December 2026)
 
 ### New

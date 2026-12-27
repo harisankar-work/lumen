@@ -441,7 +441,7 @@ impl Batt {
             }
             let b = rect(x - 4.0, y, w + 8.0, 34.0);
             p.fill(b, 12.0, if hover == Some(Hit::Settings) { pal.track } else { pal.card });
-            p.text("Battery settings", b, tc(12.5, 500, pal.accent));
+            p.text("Battery settings", b, tc(12.5, 500, link(pal)));
             hits.push((b, Hit::Settings));
             end = b.bottom() + 12.0;
         })?;

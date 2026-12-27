@@ -207,7 +207,7 @@ impl Panel {
                 if hot(&Hit::Other) {
                     p.fill(l, 12.0, pal.track);
                 }
-                p.text("Other networks…", rect(l.x + 12.0, l.y, l.w, l.h), ts(13.0, 500, pal.accent));
+                p.text("Other networks…", rect(l.x + 12.0, l.y, l.w, l.h), ts(13.0, 500, link(pal)));
                 hits.push((l, Hit::Other));
                 end = r.bottom() + 12.0;
                 return;
@@ -243,7 +243,7 @@ impl Panel {
                 if hot(&last.1) {
                     p.fill(l, 12.0, pal.track);
                 }
-                p.text(last.0, rect(l.x + 12.0, l.y, l.w, l.h), ts(13.0, 500, pal.accent));
+                p.text(last.0, rect(l.x + 12.0, l.y, l.w, l.h), ts(13.0, 500, link(pal)));
                 hits.push((l, last.1));
                 end = r.bottom() + 12.0;
                 return;
@@ -296,7 +296,7 @@ impl Panel {
                 if hot(&Hit::Outputs) {
                     p.fill(r, 8.0, pal.track);
                 }
-                p.text(&format!("{to}  ›"), rect(r.x + 8.0, r.y, r.w - 12.0, r.h), ts(11.5, 500, pal.accent));
+                p.text(&format!("{to}  ›"), rect(r.x + 8.0, r.y, r.w - 12.0, r.h), ts(11.5, 500, link(pal)));
                 sound = Some(r);
                 y += 78.0;
             }

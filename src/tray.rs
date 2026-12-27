@@ -99,6 +99,18 @@ pub fn raise() {
         }
     }
 }
+/// Do something for which Windows' own taskbar has to be the first to be found: what is asked of it
+/// about free edges of the screen cannot be passed on.
+pub fn aside(f: impl FnOnce()) {
+    let h = OURS.load(Relaxed);
+    if h != 0 {
+        unsafe {
+            let _ = SetWindowPos(sys::hw(h), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        }
+    }
+    f();
+    raise();
+}
 /// The icons to show, if anything about them has changed.
 pub fn news() -> Option<Vec<Icon>> {
     let explorer = owner(real().0 as isize);

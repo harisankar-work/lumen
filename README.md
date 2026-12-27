@@ -78,6 +78,8 @@ Get-FileHash .\Lumen.exe
 - **Do Not Disturb and Keep awake:** in Control Centre. Keep awake stops the screen and the PC from sleeping on their own until you turn it off or quit Lumen. Closing the lid still puts a laptop to sleep.
 - **Who uses the microphone or camera:** click the dot in the bar.
 - **Dock on another screen:** hold the pointer at the bottom edge of that screen for a moment.
+- **In full screen:** the bar is hidden. Rest the pointer at the upper edge for a moment and it slides down.
+- **Hide the bar all the time:** sun icon, then **Always hide the top bar until needed**.
 - **Turn the glass off:** sun icon, then **Liquid glass**. Everything becomes solid and plain.
 - **Quit:** sun icon, then **Quit Lumen, back to Windows taskbar**. It is also in the menu when you right-click the empty part of the top bar or the dock's own buttons, or type "quit" in Search.
 

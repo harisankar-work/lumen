@@ -49,6 +49,7 @@ struct Config {
     pins: Option<Vec<(String, String)>>,
     hide_taskbar: bool,
     auto_hide: bool,
+    hide_bar: bool,
     plain_icons: bool,
     flat_glass: bool,
     no_glass: bool,
@@ -192,6 +193,7 @@ const SONG: usize = 9;
 const BACK: usize = 10;
 const EDGE: usize = 11;
 const SCREENS: usize = 12;
+const CALL: usize = 13;
 /// Windows telling about flashing windows, under a number it hands out.
 static SHELL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
@@ -244,6 +246,8 @@ struct Lumen {
     tracked: isize,
     high: u16,
     taskbar_away: bool,
+    /// Whether somebody looks out for the pointer at the upper edge.
+    calling: bool,
     after: Vec<Box<dyn FnOnce()>>,
     trim_at: Option<Instant>,
     tray: Vec<tray::Icon>,
@@ -257,6 +261,16 @@ thread_local! {
     static ME: RefCell<Option<Lumen>> = const { RefCell::new(None) };
 }
 
+/// Whether the pointer is in sight and does nothing else. Games often hide or hold it, and one that
+/// has the screen to itself would be thrown out of it by a window of ours.
+fn free_pointer() -> bool {
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let mut c = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        let seen = GetCursorInfo(&mut c).is_ok() && c.flags == CURSOR_SHOWING;
+        seen && [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().all(|k| GetAsyncKeyState(k.0 as i32) >= 0) && SHQueryUserNotificationState().map_or(true, |s| s != QUNS_RUNNING_D3D_FULL_SCREEN)
+    }
+}
 fn say(e: &Error) {
     let _ = std::fs::write(data_dir().join("last-error.txt"), format!("{e:?}"));
 }
@@ -291,7 +305,7 @@ impl Lumen {
                 let ui = ui.on(*s)?;
                 // The first has the name it always had.
                 let n = if i == 0 { String::new() } else { format!(" {}", i + 1) };
-                Ok(Top { bar: bar::Bar::new(&ui, &format!("Lumen Bar{n}"))?, edge: create(APP, &format!("Lumen Edge{n}"), LAYER, WS_POPUP, smooth_shapes::rect(0.0, 0.0, 1.0, 1.0))?, ui })
+                Ok(Top { bar: bar::Bar::new(&ui, &format!("Lumen Bar{n}"), conf.hide_bar)?, edge: create(APP, &format!("Lumen Edge{n}"), LAYER, WS_POPUP, smooth_shapes::rect(0.0, 0.0, 1.0, 1.0))?, ui })
             }).collect::<Result<_>>()?,
             screens: screens.clone(),
             on: 0,
@@ -327,6 +341,7 @@ impl Lumen {
             tracked: 0,
             high: 0,
             taskbar_away: false,
+            calling: false,
             after: vec![],
             trim_at: Some(Instant::now() + Duration::from_secs(4)),
             tray: vec![],
@@ -427,11 +442,23 @@ impl Lumen {
         }
         for k in 0..self.tops.len() {
             let full = self.full(k);
-            self.tops[k].bar.fullscreen(full);
+            let t = &mut self.tops[k];
+            t.bar.stand(&t.ui, full || self.conf.hide_bar, full)?;
             if k == self.dock_on {
                 self.dock.fullscreen(&self.dock_ui, full);
             }
             self.edge(k, full);
+        }
+        let call = self.tops.iter().any(|t| t.bar.away);
+        if call != self.calling {
+            self.calling = call;
+            unsafe {
+                if call {
+                    SetTimer(Some(self.home), CALL, 100, None);
+                } else {
+                    let _ = KillTimer(Some(self.home), CALL);
+                }
+            }
         }
         let on = &self.screens[self.dock_on];
         let bottom = if self.taskbar_away { on.area.bottom() } else { floor(on) };
@@ -465,6 +492,30 @@ impl Lumen {
             let style = unsafe { GetWindowLongPtrW(sys::hw(w.hwnd), GWL_STYLE) } as u32;
             !w.minimized && r.0 <= a.x as i32 && r.1 <= a.y as i32 && r.2 >= a.right() as i32 && r.3 >= a.bottom() as i32 && style & WS_CAPTION.0 != WS_CAPTION.0
         })
+    }
+    /// Bars that are out of the way come when the pointer rests at the upper edge. Asked for
+    /// instead of waited for with a window up there: that would lie over films and games.
+    fn called(&mut self) -> Result<()> {
+        let (at, p) = self.pointer();
+        let y = p.y as f32;
+        let cards = self.panel.shown || self.cal.shown || self.batt.shown || self.play.shown || self.menu.shown;
+        for k in 0..self.tops.len() {
+            let (s, here) = (self.screens[k], k == at);
+            let t = &mut self.tops[k];
+            if !t.bar.away {
+                continue;
+            }
+            t.bar.settle();
+            let wanted = if t.bar.call.out {
+                here && y < s.area.y + (bar::TALL + 6.0) * s.scale || cards && self.on == k
+            } else {
+                here && y < s.area.y + 1.0 && free_pointer()
+            };
+            if t.bar.call.look(wanted, self.pad.shown && self.on == k, Instant::now()) {
+                t.bar.slide(&t.ui)?;
+            }
+        }
+        Ok(())
     }
     fn edge(&self, k: usize, full: bool) {
         let (a, h) = (self.screens[k].area, self.tops[k].edge);
@@ -640,6 +691,7 @@ impl Lumen {
                 }
                 self.refresh();
             }
+            CALL => self.called()?,
             EDGE => {
                 unsafe {
                     let _ = KillTimer(Some(self.home), EDGE);
@@ -830,6 +882,12 @@ impl Lumen {
                 self.conf.auto_hide = on;
                 self.save();
             }
+            Do::HideBar(on) => {
+                self.conf.hide_bar = on;
+                self.save();
+                tray::aside(|| self.tops.iter().for_each(|t| t.bar.reserve(&t.ui, !on)));
+                self.looked(self.wins.clone())?;
+            }
             Do::Autostart(on) => sys::set_autostart(on),
             Do::Theme(t) => {
                 self.conf.theme = t;
@@ -952,6 +1010,7 @@ impl Lumen {
                     entry("Windows Settings", Do::Open("ms-settings:".into())),
                     line(),
                     t("Hide the Windows taskbar", Do::HideTaskbar(!self.taskbar_away), self.taskbar_away),
+                    t("Always hide the top bar until needed", Do::HideBar(!self.conf.hide_bar), self.conf.hide_bar),
                     t("Always hide the Dock until needed", Do::AutoHide(!self.conf.auto_hide), self.conf.auto_hide),
                     t("Start Lumen with Windows", Do::Autostart(!sys::autostart()), sys::autostart()),
                     line(),

@@ -1,14 +1,19 @@
 //! The menu bar along the top.
 use crate::sys;
 use crate::win::*;
+use smooth_compose::glass::go;
 use smooth_compose::*;
+use smooth_motion::Spring;
 use smooth_shapes::{rect, Rect};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const TALL: f32 = 30.0;
+/// Without a bounce, which would leave a gap above the bar.
+const MOVE: Spring = Spring::new(22.0, 1.0);
 pub const APPBAR: u32 = WM_APP + 7;
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -54,9 +59,38 @@ pub struct Bar {
     pub state: State,
     hover: Option<Part>,
     hits: Vec<(Rect, Part)>,
-    on: bool,
+    /// Out of the way, for a film or because that is wanted; then it comes when called.
+    pub away: bool,
+    pub call: Call,
+    gone_at: Option<Instant>,
     tray: Vec<(std::rc::Rc<Bitmap>, String)>,
     song: Option<crate::play::Tag>,
+}
+
+/// When a bar that is out of the way comes, and when it goes again.
+#[derive(Default)]
+pub struct Call {
+    pub out: bool,
+    since: Option<Instant>,
+}
+impl Call {
+    /// `wanted`: the pointer rests at the edge, or on the bar once that is there. `needed`:
+    /// something that needs the bar is open. True if it changed.
+    pub fn look(&mut self, wanted: bool, needed: bool, now: Instant) -> bool {
+        if self.out == (wanted || needed) {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        // Long enough not to come for a pointer that only passes, nor to go at a small slip.
+        let wait = if needed { 0 } else if self.out { 400 } else { 400 };
+        if now.duration_since(since) < Duration::from_millis(wait) {
+            return false;
+        }
+        self.out = !self.out;
+        self.since = None;
+        true
+    }
 }
 
 pub fn clock() -> String {
@@ -70,7 +104,7 @@ pub fn clock() -> String {
 }
 
 impl Bar {
-    pub fn new(ui: &Ui, name: &str) -> Result<Bar> {
+    pub fn new(ui: &Ui, name: &str, away: bool) -> Result<Bar> {
         let r = rect(ui.screen.x, ui.screen.y, ui.screen.w, (TALL * ui.scale).round());
         let over = Overlay::new(ui, create(APP, name, LAYER, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
@@ -81,9 +115,11 @@ impl Bar {
         over.root.Children()?.InsertAtTop(&glass.root)?;
         let page = ui.gfx.layer()?;
         glass.content.Children()?.InsertAtTop(&page.visual)?;
-        let b = Bar { over, glass, page, state: State::default(), hover: None, hits: vec![], on: true, tray: vec![], song: None };
-        b.reserve(ui, true);
-        place(b.over.hwnd, r, true);
+        let b = Bar { over, glass, page, state: State::default(), hover: None, hits: vec![], away, call: Call::default(), gone_at: None, tray: vec![], song: None };
+        if !away {
+            b.reserve(ui, true);
+            place(b.over.hwnd, r, true);
+        }
         Ok(b)
     }
     pub fn hwnd(&self) -> HWND {
@@ -109,12 +145,45 @@ impl Bar {
         self.glass.style(&ui.style, &ui.pal)?;
         self.paint(ui)
     }
-    pub fn fullscreen(&mut self, on: bool) {
-        if self.on == on {
-            self.on = !on;
-            unsafe {
-                let _ = ShowWindow(self.over.hwnd, if on { SW_HIDE } else { SW_SHOWNOACTIVATE });
-            }
+    /// Out of the way or back for good. `full`: at once, there is a film or a game.
+    pub fn stand(&mut self, ui: &Ui, away: bool, full: bool) -> Result<()> {
+        if self.away == away {
+            return Ok(());
+        }
+        self.away = away;
+        // Otherwise it is still there, and goes when the pointer has left it.
+        self.call = Call { out: away && !full, since: None };
+        self.gone_at = None;
+        if away && full {
+            hide(self.over.hwnd);
+            return Ok(());
+        }
+        go(&self.over.root, h!("Offset.Y"), None, 0.0, Some(MOVE), Duration::ZERO)?;
+        self.raise(ui);
+        Ok(())
+    }
+    fn raise(&self, ui: &Ui) {
+        place(self.over.hwnd, rect(ui.screen.x, ui.screen.y, ui.screen.w, (TALL * ui.scale).round()), true);
+    }
+    /// Slide in or out, as `call` says.
+    pub fn slide(&mut self, ui: &Ui) -> Result<()> {
+        let up = -(TALL * ui.scale).round();
+        if self.call.out {
+            // Halfway out it turns round where it is.
+            let from = self.gone_at.take().is_none().then_some(up);
+            go(&self.over.root, h!("Offset.Y"), from, 0.0, Some(MOVE), Duration::ZERO)?;
+            self.raise(ui);
+        } else {
+            go(&self.over.root, h!("Offset.Y"), None, up, Some(MOVE), Duration::ZERO)?;
+            self.gone_at = Some(Instant::now());
+        }
+        Ok(())
+    }
+    /// Take the window away once it is out of sight.
+    pub fn settle(&mut self) {
+        if self.gone_at.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) {
+            self.gone_at = None;
+            hide(self.over.hwnd);
         }
     }
     pub fn set(&mut self, ui: &Ui, s: State) -> Result<()> {
@@ -277,5 +346,24 @@ impl Bar {
     }
     pub fn part(&self) -> Option<(Part, Rect)> {
         self.hover.and_then(|h| self.hits.iter().find(|i| i.1 == h)).map(|i| (i.1, i.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comes_and_goes() {
+        let (mut c, t) = (Call::default(), Instant::now());
+        let ms = |n| t + Duration::from_millis(n);
+        // Only passing by.
+        assert!(!c.look(true, false, ms(0)) && !c.look(true, false, ms(200)) && !c.look(false, false, ms(220)));
+        assert!(!c.look(true, false, ms(300)) && !c.look(true, false, ms(500)));
+        assert!(c.look(true, false, ms(720)) && c.out);
+        // A small slip off the bar.
+        assert!(!c.look(false, false, ms(800)) && !c.look(false, false, ms(1100)) && !c.look(true, false, ms(1150)));
+        assert!(!c.look(false, false, ms(1200)) && c.look(false, false, ms(1600)) && !c.out);
+        // Launchpad does not wait.
+        assert!(c.look(false, true, ms(1700)) && c.out && !c.look(false, true, ms(9000)));
     }
 }
