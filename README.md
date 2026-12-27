@@ -1,1 +1,70 @@
-# lumen
+# Lumen
+
+A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid glass dock, a search field, a task manager and more, all in **one exe of about 1.6 MB** with nothing to install.
+
+[**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest)
+
+## What is in it
+
+| Part | What it does |
+| --- | --- |
+| **Menu bar** | The current app, tray icons, memory, sound, Wi-Fi, battery, clock |
+| **Dock** | Glass strip with icons that swell under the pointer, pinned apps, Recycle Bin |
+| **Search** | Apps, files, sums and unit conversions, web search |
+| **Task manager** | What is running and what it uses, quitting apps, startup programs |
+| **Control Centre** | Wi-Fi, Bluetooth, sound, brightness, aeroplane mode, night light, battery saver |
+| **Battery card** | Level, time left or time to full, battery health, connected Bluetooth devices, last 12 hours |
+| **Launchpad** | Every app on pages over the whole screen, with touchpad swipes |
+| **Quick Look** | Press Space on a file in Explorer to see pictures, PDFs, Word and Excel files, and videos |
+| **Calendar** | A month at a glance under the clock |
+
+## Install
+
+1. Download `Lumen.exe` from the [latest release](https://github.com/harisankar-work/lumen/releases/latest).
+2. Put it in a folder you want to keep it in and open it.
+
+The exe is not code-signed, so Windows SmartScreen may warn about an unknown publisher. The SHA-256 of the file is in the release notes, so you can check your download:
+
+```powershell
+Get-FileHash .\Lumen.exe
+```
+
+## Use
+
+- **Search:** `Alt + Space`. If another program already uses that, Lumen takes `Ctrl + Space` or `Ctrl + Alt + Space`.
+- **Quick Look:** select a file and press `Space`. `Esc` closes it.
+- **Task manager:** in the menu under the sun icon, or open `Lumen.exe` a second time.
+- **Battery card:** click the battery. Right-click it for the Windows power settings.
+- **Quit:** sun icon, then **Quit Lumen**.
+
+## Remove
+
+Quit Lumen, delete `Lumen.exe`, and delete the folder `%LOCALAPPDATA%\Lumen`, which holds its settings and battery history. If you turned on starting with Windows, turn that off first.
+
+Lumen can hide the Windows taskbar while it runs (sun menu, **Hide the Windows taskbar**) and brings it back when it quits. If the taskbar ever stays away:
+
+```powershell
+.\Lumen.exe --restore
+```
+
+## Good to know
+
+- Made for Windows 11 and tested on one laptop (2880 x 1800 at 200%).
+- Uses about 40 to 45 MB of memory when idle.
+- The battery card shows only Bluetooth devices that are connected and report their level to Windows. USB dongle devices and mouse DPI are not supported.
+- Settings and history stay on your computer. Web search opens your browser with what you typed.
+
+## Build
+
+Needs Rust 1.90 or newer with the MSVC toolchain.
+
+```powershell
+cargo test
+cargo build --release
+```
+
+The exe is then `target\release\lumen.exe`.
+
+## Credits
+
+The glass is drawn with three MIT-licensed crates from [Smooth](https://github.com/fursonek/smooth); see [NOTICE.md](NOTICE.md). The battery card was inspired by the design of [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor); none of its code is used.
