@@ -89,7 +89,7 @@ Quit Lumen, delete `Lumen.exe`, and delete the folder `%LOCALAPPDATA%\Lumen`, wh
 
 ## If something goes wrong
 
-Lumen can hide the Windows taskbar while it runs (sun menu, **Hide the Windows taskbar**). A small helper watches over it and brings the taskbar back when Lumen quits, crashes or is force-closed. If Lumen freezes, the helper closes it and the taskbar is back in about 15 seconds.
+Lumen takes the place of the Windows taskbar while it runs. To have both, click **Hide the Windows taskbar** in the sun menu to remove the tick. A small helper watches over it and brings the taskbar back when Lumen quits, crashes or is force-closed. If Lumen freezes, the helper closes it and the taskbar is back in about 15 seconds.
 
 If the taskbar ever stays away, open Lumen and quit it, or run:
 

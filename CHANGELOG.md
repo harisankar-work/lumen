@@ -2,6 +2,14 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.2 (27 December 2026)
+
+### Better
+- **Lumen now takes the place of the Windows taskbar from the first start.** Before, this was a setting that was off, so both were on the screen. The taskbar comes back when you quit Lumen. To have both, click **Hide the Windows taskbar** in the sun menu to remove the tick.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it. Your settings and battery history stay. If you kept the Windows taskbar on purpose, choose that once more.
+
 ## 0.3.1 (27 December 2026)
 
 ### New

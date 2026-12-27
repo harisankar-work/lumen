@@ -47,7 +47,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[serde(default)]
 struct Config {
     pins: Option<Vec<(String, String)>>,
-    hide_taskbar: bool,
+    /// Windows' taskbar stays beside Lumen. Settings from before 0.3.2 had it the other way round.
+    keep_taskbar: bool,
     auto_hide: bool,
     hide_bar: bool,
     plain_icons: bool,
@@ -352,7 +353,7 @@ impl Lumen {
         };
         l.spot.uses = l.conf.uses.clone();
         restore_taskbar();
-        if l.conf.hide_taskbar {
+        if !l.conf.keep_taskbar {
             l.taskbar(true);
         }
         l.looked(wins)?;
@@ -874,7 +875,7 @@ impl Lumen {
             }
             Do::Power(p) => self.power(p),
             Do::HideTaskbar(on) => {
-                self.conf.hide_taskbar = on;
+                self.conf.keep_taskbar = !on;
                 self.taskbar(on);
                 self.save();
             }
