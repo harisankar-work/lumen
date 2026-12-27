@@ -1,0 +1,73 @@
+name: Build
+
+# Builds Lumen.exe from exactly the source in this repository.
+# A tag such as v0.3.5 also makes a draft release, which is looked at before it is published.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: "1.101.0"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+
+      - name: Check that the tag and the version are the same
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $version = (Select-String -Path Cargo.lock -Pattern 'name = "lumen"' -Context 0,1).Context.PostContext[0] -replace '.*"(.*)"', '$1'
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME, but the version is $version" }
+
+      - name: Test
+        run: cargo "+$env:RUST_VERSION" test --locked
+
+      - name: Build
+        run: cargo "+$env:RUST_VERSION" build --release --locked
+
+      - name: Collect
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target/release/lumen.exe out/Lumen.exe
+          $hash = (Get-FileHash out/Lumen.exe -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD/out/SHA256.txt", "$hash  Lumen.exe`n")
+          "SHA-256 of ``Lumen.exe``: ``$hash``" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lumen
+          path: out/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Make a draft release with the file that was just built
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name Lumen --dir out
+          (cd out && sha256sum --check SHA256.txt)
+          printf 'See [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md) for what is new.\n\nSHA-256 of `Lumen.exe`:\n`%s`\n' "$GH_REPO" "$TAG" "$(cut -d' ' -f1 out/SHA256.txt)" > notes.md
+          gh release create "$TAG" out/Lumen.exe --draft --verify-tag --title "Lumen ${TAG#v}" --notes-file notes.md

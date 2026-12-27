@@ -61,7 +61,15 @@ The pictures show the real app with sample data: the apps, devices, network and 
 1. Download `Lumen.exe` from the [latest release](https://github.com/harisankar-work/lumen/releases/latest).
 2. Put it in a folder you want to keep it in and open it.
 
-The exe is not code-signed, so Windows SmartScreen may warn about an unknown publisher. The SHA-256 of the file is in the release notes, so you can check your download:
+### Why does Windows warn me?
+
+Windows may say **"Windows protected your PC"** or that the publisher is unknown. That does not mean it found something bad. Lumen is new and not signed yet, so Windows does not know it.
+
+To open it anyway, click **More info**, then **Run anyway**. Do this only with a file from this project's release page, and leave Windows Security on.
+
+If Windows names a virus or a threat, that is something else: do not open the file, and please [open an issue](https://github.com/harisankar-work/lumen/issues).
+
+The source is all here, and the SHA-256 of the file is in the release notes, so you can check your download:
 
 ```powershell
 Get-FileHash .\Lumen.exe
@@ -88,6 +96,10 @@ Get-FileHash .\Lumen.exe
 ## Remove
 
 Quit Lumen, delete `Lumen.exe`, and delete the folder `%LOCALAPPDATA%\Lumen`, which holds its settings and battery history. If you turned on starting with Windows, turn that off first.
+
+## Code signing policy
+
+Lumen is not signed yet. [This page](CODE_SIGNING.md) says how signing will work, who is responsible, and what Lumen does with your data: it sends nothing anywhere on its own.
 
 ## If something goes wrong
 
