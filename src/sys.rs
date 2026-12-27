@@ -97,6 +97,10 @@ pub fn exe_path(pid: u32) -> Option<String> {
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
+/// What the program behind a process is called.
+pub fn called(pid: u32) -> Option<String> {
+    package_app(pid).map(|id| app_from_package(&id)).or_else(|| exe_path(pid).map(|p| app_from_file(&p))).map(|a| a.name)
+}
 fn package_app(pid: u32) -> Option<String> {
     unsafe {
         let h = Proc1(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
@@ -152,6 +156,22 @@ pub fn app_from_package(aumid: &str) -> App {
     let launch = format!("shell:AppsFolder\\{aumid}");
     let name = item_name(&launch).unwrap_or_else(|| aumid.split(['_', '!']).next().unwrap_or(aumid).into());
     App { id: launch.to_lowercase(), launch, name }
+}
+
+/// The program behind the name a player gives itself: that of an app, or only of its file.
+pub fn app_called(id: &str) -> App {
+    // Browsers put the profile behind their name.
+    for id in [id, id.split('.').next().unwrap_or(id)] {
+        let launch = format!("shell:AppsFolder\\{id}");
+        if let Some(name) = item_name(&launch) {
+            return App { id: launch.to_lowercase(), launch, name };
+        }
+    }
+    let file = id.rsplit('\\').next().unwrap_or(id);
+    match processes().iter().filter(|p| p.name.eq_ignore_ascii_case(file)).find_map(|p| exe_path(p.pid)) {
+        Some(p) => app_from_file(&p),
+        None => App { id: id.to_lowercase(), launch: String::new(), name: if file.to_lowercase().ends_with(".exe") { file[..file.len() - 4].into() } else { "Music".into() } },
+    }
 }
 
 /// Remembers who is who, so that asking again costs nothing.
@@ -732,6 +752,93 @@ pub fn network() -> Option<u8> {
     }
 }
 
+/// Who uses the microphone, or the camera, right now.
+pub fn users(of: &str) -> Vec<String> {
+    let root = format!(r"{ASKED}\{of}");
+    let loose = format!(r"{root}\NonPackaged");
+    let busy = |path: &str| {
+        let at = |n: &str| reg_bytes(HKEY_CURRENT_USER, path, n).and_then(|b| Some(u64::from_le_bytes(b.get(..8)?.try_into().ok()?)));
+        at("LastUsedTimeStart").is_some_and(|t| t > 0) && at("LastUsedTimeStop") == Some(0)
+    };
+    let apps: Vec<String> = subkeys(&root).into_iter().filter(|k| busy(&format!(r"{root}\{k}"))).map(|k| k.to_lowercase() + "!").collect();
+    let files: Vec<String> = subkeys(&loose).into_iter().filter(|k| busy(&format!(r"{loose}\{k}"))).map(|k| k.replace('#', r"\")).collect();
+    if apps.is_empty() && files.is_empty() {
+        return vec![];
+    }
+    // One that crashed never said that it had finished.
+    let mut out = vec![];
+    for p in processes() {
+        let name = if let Some(f) = files.iter().find(|f| f.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case(&p.name))) {
+            exe_path(p.pid).filter(|e| e.eq_ignore_ascii_case(f)).map(|e| app_from_file(&e).name)
+        } else if apps.is_empty() {
+            None
+        } else {
+            package_app(p.pid).filter(|id| apps.iter().any(|a| id.to_lowercase().starts_with(a))).map(|id| app_from_package(&id).name)
+        };
+        out.extend(name);
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+/// Where Windows writes down who asked for the microphone and the like.
+pub const ASKED: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
+fn subkeys(path: &str) -> Vec<String> {
+    let mut out = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_READ, &mut k).is_err() {
+            return out;
+        }
+        for i in 0.. {
+            let (mut b, mut n) = ([0u16; 512], 512u32);
+            if RegEnumKeyExW(k, i, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_err() {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&b[..n as usize]));
+        }
+        let _ = RegCloseKey(k);
+    }
+    out
+}
+
+/// One way the keyboard can be set: what Windows calls it by number, a short name and a long one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keys {
+    pub id: isize,
+    pub short: String,
+    pub name: String,
+}
+/// All that are set up, and which one the window `front` uses. Empty when there is no choice.
+pub fn keyboards(front: isize) -> (Vec<Keys>, isize) {
+    use windows::Win32::Globalization::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    unsafe {
+        let mut b = [HKL::default(); 32];
+        let n = GetKeyboardLayoutList(Some(&mut b)).clamp(0, 32) as usize;
+        if n < 2 {
+            return (vec![], 0);
+        }
+        let now = GetKeyboardLayout(GetWindowThreadProcessId(hw(front), None)).0 as isize;
+        let tags: Vec<String> = b[..n].iter().map(|h| {
+            let mut t = [0u16; 85];
+            LCIDToLocaleName(h.0 as usize as u32 & 0xffff, Some(&mut t), 0);
+            from_wide(&t)
+        }).collect();
+        let all = b[..n].iter().zip(short(&tags)).zip(&tags).map(|((h, short), tag)| {
+            let mut t = [0u16; 120];
+            GetLocaleInfoEx(&HSTRING::from(tag.as_str()), LOCALE_SLOCALIZEDDISPLAYNAME, Some(&mut t));
+            Keys { id: h.0 as isize, short, name: from_wide(&t) }
+        }).collect();
+        (all, now)
+    }
+}
+/// "en-IN" is EN, unless there is another kind of English as well.
+fn short(tags: &[String]) -> Vec<String> {
+    let lang = |t: &str| t.split('-').next().unwrap_or("").to_uppercase();
+    tags.iter().map(|t| if tags.iter().any(|o| o != t && lang(o) == lang(t)) { t.to_uppercase().replace('-', " ") } else { lang(t) }).collect()
+}
+
 /// Files whose name matches, from the index Windows keeps anyway.
 pub fn find_files(text: &str, max: u32) -> Vec<(String, String)> {
     use windows::Storage::Search::*;
@@ -776,6 +883,22 @@ pub fn notes() -> Option<std::collections::BTreeMap<String, u32>> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn short_names_of_keyboards() {
+        let s = |t: &[&str]| super::short(&t.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        assert_eq!(s(&["en-US", "ml-IN"]), ["EN", "ML"]);
+        assert_eq!(s(&["en-US", "en-IN", "de-DE"]), ["EN US", "EN IN", "DE"]);
+        assert_eq!(s(&["en-US", "en-US"]), ["EN", "EN"]);
+    }
+    #[test]
+    #[ignore]
+    fn who_listens() {
+        unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).unwrap() };
+        let t = std::time::Instant::now();
+        println!("mic sessions {:?} in {:?}", crate::ctl::recorders(), t.elapsed());
+        println!("mic {:?} camera {:?}", super::users("microphone"), super::users("webcam"));
+        println!("{:?}", super::keyboards(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize));
+    }
     #[test]
     fn counts_in_titles() {
         assert_eq!(super::unread("(3) WhatsApp"), 3);

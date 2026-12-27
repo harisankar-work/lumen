@@ -1,6 +1,6 @@
 # Lumen
 
-A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid glass dock, a search field, a task manager and more, all in **one exe of about 1.6 MB** with nothing to install.
+A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid glass dock, a search field, a task manager and more, all in **one exe of about 1.8 MB** with nothing to install.
 
 [**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest) · [What's new](CHANGELOG.md)
 
@@ -10,11 +10,13 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 
 | Part | What it does |
 | --- | --- |
-| **Menu bar** | The current app, tray icons, memory, sound, Wi-Fi, battery, clock |
+| **Menu bar** | The current app, the song that plays, tray icons, memory, keyboard language, sound, Wi-Fi, battery, clock. A dot shows when an app uses the microphone (orange) or the camera (green) |
 | **Dock** | Glass strip with icons that swell under the pointer, pinned apps, Recycle Bin |
+| **Music player** | The song from Apple Music, YouTube in Chrome or Edge, and other players that report to Windows, with its cover, buttons and a progress bar you can drag |
+| **Second screen** | A bar on every screen, and a dock that comes to the screen you are on |
 | **Search** | Apps, files, sums and unit conversions, web search |
 | **Task manager** | What is running and what it uses, quitting apps, startup programs |
-| **Control Centre** | Wi-Fi, Bluetooth, sound, brightness, aeroplane mode, night light, battery saver |
+| **Control Centre** | Wi-Fi, Bluetooth, sound, brightness, Do Not Disturb, keep awake, aeroplane mode, night light, battery saver |
 | **Battery card** | Level, time left or time to full, battery health, connected Bluetooth devices, last 12 hours |
 | **Launchpad** | Every app on pages over the whole screen, with touchpad swipes |
 | **Quick Look** | Press Space on a file in Explorer to see pictures, PDFs, Word and Excel files, and videos |
@@ -25,6 +27,10 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 | Battery card | Control Centre | Calendar |
 | --- | --- | --- |
 | ![Battery card](docs/battery.png) | ![Control Centre](docs/control-centre.png) | ![Calendar](docs/calendar.png) |
+
+**Music player**
+
+<img src="docs/player.png" alt="The music player card" width="460">
 
 **Search**
 
@@ -67,6 +73,11 @@ Get-FileHash .\Lumen.exe
 - **Quick Look:** select a file and press `Space`. `Esc` closes it.
 - **Task manager:** in the menu under the sun icon, or open `Lumen.exe` a second time.
 - **Battery card:** click the battery. Right-click it for the Windows power settings.
+- **Music:** click the song in the bar. Drag the progress bar to move in the song.
+- **Keyboard language:** click it in the bar. It shows only if Windows has more than one keyboard set up.
+- **Do Not Disturb and Keep awake:** in Control Centre. Keep awake stops the screen and the PC from sleeping on their own until you turn it off or quit Lumen. Closing the lid still puts a laptop to sleep.
+- **Who uses the microphone or camera:** click the dot in the bar.
+- **Dock on another screen:** hold the pointer at the bottom edge of that screen for a moment.
 - **Turn the glass off:** sun icon, then **Liquid glass**. Everything becomes solid and plain.
 - **Quit:** sun icon, then **Quit Lumen, back to Windows taskbar**. It is also in the menu when you right-click the empty part of the top bar or the dock's own buttons, or type "quit" in Search.
 
@@ -86,8 +97,9 @@ If the taskbar ever stays away, open Lumen and quit it, or run:
 
 ## Good to know
 
-- Made for Windows 11 and tested on one laptop (2880 x 1800 at 200%).
+- Made for Windows 11 and tested on one laptop (2880 x 1800 at 200%). Second screens were tested only with two simulated screens of different sizes, not yet with a real monitor.
 - Uses about 40 to 45 MB of memory when idle.
+- The music player can move only in songs whose player allows it.
 - The battery card shows only Bluetooth devices that are connected and report their level to Windows. USB dongle devices and mouse DPI are not supported.
 - Settings and history stay on your computer. Web search opens your browser with what you typed.
 

@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WIDE: f32 = 330.0;
 const SIDE: f32 = 40.0;
 const TOP: f32 = 8.0;
-const HIGH: f32 = 560.0;
+const HIGH: f32 = 580.0;
 const LIST: usize = 7;
 
 #[derive(Clone, PartialEq, Debug)]
@@ -35,10 +35,13 @@ enum Hit {
     Back,
     Play,
     Next,
+    Song,
     Quick(usize),
     Plane,
     Night,
     Saver,
+    Quiet,
+    Awake,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -54,7 +57,7 @@ pub struct Panel {
     glass: Glass,
     page: Layer,
     pub shown: bool,
-    state: State,
+    pub state: State,
     page_of: Page,
     hits: Vec<(Rect, Hit)>,
     hover: Option<Hit>,
@@ -67,7 +70,7 @@ impl Panel {
     pub fn new(ui: &Ui) -> Result<Panel> {
         let u = ui.scale;
         let (w, h) = (WIDE + SIDE * 2.0, HIGH + TOP + SIDE);
-        let r = rect(ui.screen.w - (w - SIDE + 10.0) * u, crate::bar::TALL * u, w * u, h * u);
+        let r = rect(ui.screen.right() - (w - SIDE + 10.0) * u, ui.screen.y + crate::bar::TALL * u, w * u, h * u);
         let ex = WINDOW_EX_STYLE(LAYER.0 & !WS_EX_NOACTIVATE.0);
         let over = Overlay::new(ui, create(APP, "Lumen Controls", ex, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
@@ -108,7 +111,17 @@ impl Panel {
         }
         Ok(())
     }
+    pub fn sing(&mut self, ui: &Ui, song: Option<crate::ctl::Song>) -> Result<()> {
+        if song != self.state.song {
+            self.state.song = song;
+            if self.shown {
+                self.paint(ui, Some(Spring::new(26.0, 0.95)))?;
+            }
+        }
+        Ok(())
+    }
     pub fn feed(&mut self, ui: &Ui, mut s: State) -> Result<()> {
+        s.song = self.state.song.clone();
         if self.drag.is_some() || self.held.is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
             s.volume = self.state.volume;
             s.bright = self.state.bright;
@@ -235,6 +248,19 @@ impl Panel {
                 end = r.bottom() + 12.0;
                 return;
             }
+            // The two that are easily forgotten say whether they are on.
+            for (i, (name, glyph, on, hit)) in [("Do Not Disturb", '\u{E7ED}', s.quiet, Hit::Quiet), ("Keep awake", '\u{EC32}', Some(s.awake), Hit::Awake)].into_iter().enumerate() {
+                let r = rect(x + i as f32 * (half + 10.0), y, half, 52.0);
+                card(p, r, hot(&hit));
+                let c = rect(r.x + 10.0, r.cy() - 15.0, 30.0, 30.0);
+                let lit = on == Some(true);
+                p.circle(c.cx(), c.cy(), 15.0, if lit { pal.accent } else { pal.text.alpha(0.16) });
+                p.icon(glyph, c, 14.0, if lit { Color::WHITE } else { pal.text });
+                p.text(name, rect(r.x + 48.0, r.y + 8.0, r.w - 52.0, 18.0), ts(12.5, 600, pal.text));
+                p.text(word(on), rect(r.x + 48.0, r.y + 26.0, r.w - 52.0, 16.0), ts(11.5, 400, pal.dim));
+                hits.push((r, hit));
+            }
+            y += 62.0;
             // Sliders.
             let mut slide = |p: &Painter, y: f32, name: &str, v: u8, off: bool, glyph: char, hit: Hit, button: Option<Hit>| {
                 let r = rect(x, y, w, 68.0);
@@ -280,7 +306,7 @@ impl Panel {
             }
             if let Some(m) = &s.song {
                 let r = rect(x, y, w, 60.0);
-                card(p, r, false);
+                card(p, r, hot(&Hit::Song));
                 p.text(if m.title.is_empty() { "Playing" } else { &m.title }, rect(r.x + 14.0, r.y + 11.0, r.w - 138.0, 19.0), ts(13.0, 600, pal.text));
                 p.text(&m.artist, rect(r.x + 14.0, r.y + 30.0, r.w - 138.0, 17.0), ts(11.5, 400, pal.dim));
                 for (i, (g, h)) in [('\u{E892}', Hit::Back), (if m.playing { '\u{E769}' } else { '\u{E768}' }, Hit::Play), ('\u{E893}', Hit::Next)].into_iter().enumerate() {
@@ -291,6 +317,7 @@ impl Panel {
                     p.icon(g, b, 15.0, pal.text);
                     hits.push((b, h));
                 }
+                hits.push((r, Hit::Song));
                 y += 70.0;
             }
             let q = (w - 20.0) / 3.0;
@@ -425,6 +452,17 @@ impl Panel {
                 }
                 None => out = Do::Open("ms-settings:batterysaver".into()),
             },
+            Some(Hit::Quiet) => match self.state.quiet {
+                Some(on) => {
+                    self.state.quiet = Some(!on);
+                    ask(Cmd::Quiet(!on));
+                }
+                None => out = Do::Open("ms-settings:notifications".into()),
+            },
+            Some(Hit::Awake) => {
+                self.state.awake = !self.state.awake;
+                ask(Cmd::Awake(self.state.awake));
+            }
             Some(Hit::Networks) => {
                 self.page_of = if self.page_of == Page::Wifi { Page::Main } else { Page::Wifi };
                 ask(Cmd::Networks);
@@ -462,9 +500,10 @@ impl Panel {
                 }
             }
             Some(Hit::Other) => out = Do::Open("ms-availablenetworks:".into()),
-            Some(Hit::Back) => ask(Cmd::Back),
-            Some(Hit::Play) => ask(Cmd::Play),
-            Some(Hit::Next) => ask(Cmd::Next),
+            Some(Hit::Back) => out = Do::Music(0),
+            Some(Hit::Play) => out = Do::Music(1),
+            Some(Hit::Next) => out = Do::Music(2),
+            Some(Hit::Song) => out = Do::Music(3),
             Some(Hit::Quick(i)) => {
                 out = match i {
                     0 => Do::Keys(&[0x5B, 0x10, 0x53]),

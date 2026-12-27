@@ -79,7 +79,7 @@ impl Cal {
     pub fn new(ui: &Ui) -> Result<Cal> {
         let u = ui.scale;
         let (w, h) = (WIDE + SIDE * 2.0, HIGH + TOP + SIDE);
-        let r = rect(ui.screen.w - (w - SIDE + 10.0) * u, crate::bar::TALL * u, w * u, h * u);
+        let r = rect(ui.screen.right() - (w - SIDE + 10.0) * u, ui.screen.y + crate::bar::TALL * u, w * u, h * u);
         let ex = WINDOW_EX_STYLE(LAYER.0 & !WS_EX_NOACTIVATE.0);
         let over = Overlay::new(ui, create(APP, "Lumen Calendar", ex, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;

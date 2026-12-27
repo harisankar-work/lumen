@@ -50,7 +50,7 @@ impl Tasks {
     pub fn new(ui: &Ui) -> Result<Tasks> {
         let u = ui.scale;
         let (w, h) = ((860.0 * u).min(ui.screen.w * 0.9), (640.0 * u).min(ui.screen.h * 0.82));
-        let r = rect((ui.screen.w - w) / 2.0, (ui.screen.h - h) / 2.0, w, h);
+        let r = rect(ui.screen.x + (ui.screen.w - w) / 2.0, ui.screen.y + (ui.screen.h - h) / 2.0, w, h);
         let hwnd = create(w!("LumenTasks"), "Task Manager", WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, r)?;
         let over = Overlay::new(ui, hwnd)?;
         let page = ui.gfx.layer()?;

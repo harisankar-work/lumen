@@ -250,7 +250,7 @@ fn open(path: &str) -> Result<IRandomAccessStream> {
     StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?.OpenReadAsync()?.join()?.cast()
 }
 /// The picture no larger than `most` either way, and how large it really is.
-fn decode(s: &IRandomAccessStream, most: u32) -> Result<(Pixels, u32, u32)> {
+pub fn decode(s: &IRandomAccessStream, most: u32) -> Result<(Pixels, u32, u32)> {
     let d = BitmapDecoder::CreateAsync(s)?.join()?;
     let (w, h) = (d.PixelWidth()?, d.PixelHeight()?);
     let k = (most as f64 / w.max(h).max(1) as f64).min(1.0);
@@ -476,7 +476,7 @@ impl Look {
         self.glass.move_to(Shape { rect: rect(EDGE, EDGE, self.size.0, self.size.1).scale(u), radius: 22.0 * u }, None)?;
         ui.lens(&self.glass, self.size.0, self.size.1)?;
         self.paint(ui)?;
-        place(self.over.hwnd, rect((ui.screen.w - w) / 2.0, (ui.screen.h - h) / 2.0, w, h), true);
+        place(self.over.hwnd, rect(ui.screen.x + (ui.screen.w - w) / 2.0, ui.screen.y + (ui.screen.h - h) / 2.0, w, h), true);
         if !self.shown {
             self.shown = true;
             SHOWN.store(true, Relaxed);

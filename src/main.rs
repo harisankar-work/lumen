@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 mod bar;
 mod batt;
+mod play;
 mod cal;
 mod calc;
 mod ctl;
@@ -83,9 +84,13 @@ enum Msg {
     Apps(Vec<App>),
     Files(u64, String, Vec<(String, String)>),
     Status(Option<(u8, bool)>, Option<u8>),
+    /// Who uses the microphone, who the camera, and whether notifications are held back.
+    Uses(Vec<String>, Vec<String>, bool),
     Controls(ctl::State),
     /// This computer's battery and those of what is connected.
     Cells(Vec<batt::Cell>),
+    /// Everything that plays or is paused.
+    Songs(Vec<play::Song>),
     Notes(std::collections::BTreeMap<String, u32>),
     /// The windows, and if asked for the programs and which of them run.
     Look(Vec<sys::Win>, Option<(Vec<sys::Group>, Vec<String>)>),
@@ -183,20 +188,41 @@ const HOP: usize = 5;
 const PAGES: usize = 6;
 const PEEK: usize = 7;
 const FILM: usize = 8;
+const SONG: usize = 9;
+const BACK: usize = 10;
+const EDGE: usize = 11;
+const SCREENS: usize = 12;
 /// Windows telling about flashing windows, under a number it hands out.
 static SHELL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
+/// What is always there on each screen: the bar, and at the lower edge a sliver that calls the Dock.
+struct Top {
+    ui: Ui,
+    bar: bar::Bar,
+    edge: HWND,
+}
+
 struct Lumen {
     home: HWND,
+    screens: Vec<Screen>,
+    /// Which screen the cards open on, and which has the Dock.
+    on: usize,
+    dock_on: usize,
+    /// The bar that was clicked, for what opens because of it.
+    from: Option<usize>,
+    /// For the cards, on the screen `on`.
     ui: Ui,
+    dock_ui: Ui,
+    tasks_ui: Ui,
     conf: Config,
     pins: Vec<App>,
-    bar: bar::Bar,
+    tops: Vec<Top>,
     dock: dock::Dock,
     spot: spot::Spot,
     panel: panel::Panel,
     cal: cal::Cal,
     batt: batt::Batt,
+    play: play::Play,
     pad: pad::Pad,
     look_at: look::Look,
     menu: menu::Menu,
@@ -213,6 +239,7 @@ struct Lumen {
     alive_at: Option<Instant>,
     front: isize,
     status: (Option<(u8, bool)>, Option<u8>),
+    uses: (Vec<String>, Vec<String>, bool),
     hotkey: &'static str,
     tracked: isize,
     high: u16,
@@ -237,7 +264,8 @@ fn say(e: &Error) {
 impl Lumen {
     fn new(home: HWND) -> Result<Lumen> {
         let conf = Config::load();
-        let mut ui = Ui::new(conf.dark(), !conf.no_glass)?;
+        let screens = screens();
+        let mut ui = Ui::new(conf.dark(), !conf.no_glass, screens[0])?;
         ui.glass_icons = !conf.plain_icons && !conf.no_glass;
         ui.bend = !conf.flat_glass;
         let pins: Vec<App> = match &conf.pins {
@@ -259,12 +287,24 @@ impl Lumen {
         let wins = sys::windows(&mut samples.who);
         let mut l = Lumen {
             home,
-            bar: bar::Bar::new(&ui)?,
+            tops: screens.iter().enumerate().map(|(i, s)| {
+                let ui = ui.on(*s)?;
+                // The first has the name it always had.
+                let n = if i == 0 { String::new() } else { format!(" {}", i + 1) };
+                Ok(Top { bar: bar::Bar::new(&ui, &format!("Lumen Bar{n}"))?, edge: create(APP, &format!("Lumen Edge{n}"), LAYER, WS_POPUP, smooth_shapes::rect(0.0, 0.0, 1.0, 1.0))?, ui })
+            }).collect::<Result<_>>()?,
+            screens: screens.clone(),
+            on: 0,
+            dock_on: 0,
+            from: None,
+            dock_ui: ui.on(screens[0])?,
+            tasks_ui: ui.on(screens[0])?,
             dock: dock::Dock::new(&ui)?,
             spot: spot::Spot::new(&ui)?,
             panel: panel::Panel::new(&ui)?,
             cal: cal::Cal::new(&ui)?,
             batt: batt::Batt::new(&ui)?,
+            play: play::Play::new(&ui)?,
             pad: pad::Pad::new(&ui)?,
             look_at: look::Look::new(&ui)?,
             menu: menu::Menu::new(&ui)?,
@@ -282,6 +322,7 @@ impl Lumen {
             alive_at: None,
             front: 0,
             status: (None, None),
+            uses: Default::default(),
             hotkey,
             tracked: 0,
             high: 0,
@@ -301,7 +342,8 @@ impl Lumen {
         }
         l.looked(wins)?;
         batt::start(|c| send(Msg::Cells(c)));
-        l.ui.fetch = Some(painter());
+        play::start(|s| send(Msg::Songs(s)));
+        l.ui.fetch_with(painter());
         l.refresh();
         unsafe {
             SetTimer(Some(home), SLOW, 1000, None);
@@ -334,6 +376,11 @@ impl Lumen {
     fn looks(&mut self, k: u16) -> Result<()> {
         match k {
             0x20 if !self.look_at.shown => {
+                // Where the Explorer window is.
+                let f = self.wins.iter().find(|w| w.hwnd == unsafe { GetForegroundWindow() }.0 as isize).map(|w| w.rect);
+                if let Some(r) = f {
+                    self.go_to(screen_at(&self.screens, (r.0 + r.2) as f32 / 2.0, (r.1 + r.3) as f32 / 2.0))?;
+                }
                 self.look_at.wanted = true;
                 self.peek();
             }
@@ -378,33 +425,117 @@ impl Lumen {
         if pid != std::process::id() || f == self.tasks.hwnd() {
             self.front = f.0 as isize;
         }
-        let screen = self.ui.screen;
-        let full = self.wins.iter().find(|w| w.hwnd == self.front).is_some_and(|w| {
-            let r = w.rect;
-            let style = unsafe { GetWindowLongPtrW(sys::hw(w.hwnd), GWL_STYLE) } as u32;
-            !w.minimized && r.0 <= 0 && r.1 <= 0 && r.2 >= screen.w as i32 && r.3 >= screen.h as i32 && style & WS_CAPTION.0 != WS_CAPTION.0
-        });
-        self.bar.fullscreen(full);
-        self.dock.fullscreen(&self.ui, full);
-        let mut work = RECT::default();
-        unsafe {
-            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), Default::default());
+        for k in 0..self.tops.len() {
+            let full = self.full(k);
+            self.tops[k].bar.fullscreen(full);
+            if k == self.dock_on {
+                self.dock.fullscreen(&self.dock_ui, full);
+            }
+            self.edge(k, full);
         }
-        let bottom = if self.taskbar_away { screen.bottom() } else { work.bottom as f32 };
-        self.dock.update(&mut self.ui, &self.pins, &self.wins, &self.alive, bottom, self.front)?;
-        self.dock.decide(&self.ui, &self.wins, self.conf.auto_hide)?;
+        let on = &self.screens[self.dock_on];
+        let bottom = if self.taskbar_away { on.area.bottom() } else { floor(on) };
+        self.dock.update(&mut self.dock_ui, &self.pins, &self.wins, &self.alive, bottom, self.front)?;
+        self.dock.decide(&self.dock_ui, &self.wins, self.conf.auto_hide)?;
         self.badges()?;
         if let Some(t) = tray::news() {
             let pics = t.iter().filter_map(|i| i.pic.as_ref().map(|(n, px)| (smooth_compose::Bitmap::new(*n, *n, px.clone()), i.tip.clone()))).collect();
             self.tray = t;
-            self.bar.set_tray(&self.ui, pics)?;
+            let pics: Vec<_> = pics;
+            for t in &mut self.tops {
+                t.bar.set_tray(&t.ui, pics.clone())?;
+            }
         }
         self.top()
+    }
+    /// Whether a film or a game fills this screen.
+    fn full(&self, k: usize) -> bool {
+        let a = self.screens[k].area;
+        // With several, one can be watched while the work goes on beside it.
+        let w = if self.screens.len() == 1 {
+            self.wins.iter().find(|w| w.hwnd == self.front)
+        } else {
+            self.wins.iter().find(|w| {
+                let r = (w.rect.0 as f32, w.rect.1 as f32, w.rect.2 as f32, w.rect.3 as f32);
+                !w.minimized && (r.2.min(a.right()) - r.0.max(a.x)).max(0.0) * (r.3.min(a.bottom()) - r.1.max(a.y)).max(0.0) > a.w * a.h * 0.5
+            })
+        };
+        w.is_some_and(|w| {
+            let r = w.rect;
+            let style = unsafe { GetWindowLongPtrW(sys::hw(w.hwnd), GWL_STYLE) } as u32;
+            !w.minimized && r.0 <= a.x as i32 && r.1 <= a.y as i32 && r.2 >= a.right() as i32 && r.3 >= a.bottom() as i32 && style & WS_CAPTION.0 != WS_CAPTION.0
+        })
+    }
+    fn edge(&self, k: usize, full: bool) {
+        let (a, h) = (self.screens[k].area, self.tops[k].edge);
+        if k == self.dock_on || full {
+            hide(h);
+        } else {
+            place(h, smooth_shapes::rect(a.x + a.w * 0.2, a.bottom() - 2.0, a.w * 0.6, 2.0), true);
+        }
+    }
+    fn pointer(&self) -> (usize, POINT) {
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        (screen_at(&self.screens, p.x as f32, p.y as f32), p)
+    }
+    /// Where the pointer is, from the left and the top of the Dock's screen and in its DIPs. The
+    /// height counts from the top of all screens, as the Dock itself does.
+    fn at_dock(&self) -> (f32, f32) {
+        let p = self.pointer().1;
+        ((p.x as f32 - self.dock_ui.screen.x) / self.dock_ui.scale, p.y as f32 / self.dock_ui.scale)
+    }
+    /// Have the cards open on another screen. They are made for one size, so they are made again.
+    fn go_to(&mut self, k: usize) -> Result<()> {
+        if k == self.on || k >= self.screens.len() {
+            return Ok(());
+        }
+        let mut ui = self.ui.on(self.screens[k])?;
+        let old = std::mem::replace(&mut self.spot, spot::Spot::new(&ui)?);
+        (self.spot.apps, self.spot.uses, self.spot.asked) = (old.apps, old.uses, old.asked);
+        let old = std::mem::replace(&mut self.batt, batt::Batt::new(&ui)?);
+        self.batt.cells = old.cells;
+        let old = std::mem::replace(&mut self.panel, panel::Panel::new(&ui)?);
+        self.panel.state = old.state;
+        let old = std::mem::replace(&mut self.play, play::Play::new(&ui)?);
+        self.play.chosen = old.chosen;
+        self.play.feed(&mut ui, old.songs)?;
+        self.cal = cal::Cal::new(&ui)?;
+        self.pad = pad::Pad::new(&ui)?;
+        self.menu = menu::Menu::new(&ui)?;
+        if !self.look_at.shown {
+            self.look_at = look::Look::new(&ui)?;
+        }
+        self.ui = ui;
+        self.on = k;
+        self.tracked = 0;
+        Ok(())
+    }
+    fn bring_dock(&mut self, k: usize) -> Result<()> {
+        self.dock_ui = self.ui.on(self.screens[k])?;
+        let old = std::mem::replace(&mut self.dock, dock::Dock::new(&self.dock_ui)?);
+        self.dock_on = k;
+        unsafe {
+            let _ = DestroyWindow(old.input);
+            windows::Win32::UI::Shell::DragAcceptFiles(self.dock.input, true);
+        }
+        drop(old);
+        self.tracked = 0;
+        self.looked(self.wins.clone())?;
+        self.dock.rise(&self.dock_ui)
     }
     fn top(&mut self) -> Result<()> {
         let w = self.wins.iter().find(|w| w.hwnd == self.front);
         let m = sys::memory();
+        let (keys, now) = sys::keyboards(self.front);
         let s = bar::State {
+            keys: keys.into_iter().find(|k| k.id == now).map(|k| k.short).unwrap_or_default(),
+            mic: self.uses.0.clone(),
+            cam: self.uses.1.clone(),
+            quiet: self.uses.2,
+            awake: ctl::awake(),
             app: w.map(|w| w.app.name.clone()).unwrap_or_default(),
             title: w.map(|w| w.title.clone()).unwrap_or_default(),
             memory: (m.used * 100 / m.total) as u8,
@@ -413,7 +544,28 @@ impl Lumen {
             battery: sys::battery(),
             clock: bar::clock(),
         };
-        self.bar.set(&self.ui, s)
+        for t in &mut self.tops {
+            t.bar.set(&t.ui, s.clone())?;
+        }
+        self.sung()
+    }
+    /// What plays, in the bar and in Control Centre.
+    fn sung(&mut self) -> Result<()> {
+        let t = self.play.tag();
+        for k in &mut self.tops {
+            k.bar.set_song(&k.ui, t.clone())?;
+        }
+        self.panel.sing(&self.ui, self.play.brief())
+    }
+    fn player(&mut self) -> Result<()> {
+        self.alone()?;
+        // Without a button, below Control Centre's.
+        let x = self.tops[self.on].bar.song_at().unwrap_or(self.ui.screen.w);
+        self.play.open(&mut self.ui, x)?;
+        unsafe {
+            SetTimer(Some(self.home), SONG, 250, None);
+        }
+        self.sung()
     }
     fn badges(&mut self) -> Result<()> {
         // A browser's title is that of a page, not its own.
@@ -433,7 +585,7 @@ impl Lumen {
             let e = of.entry(a.id.clone()).or_default();
             *e = (*e).max(n - *seen);
         }
-        self.dock.badges(&self.ui, &of)
+        self.dock.badges(&self.dock_ui, &of)
     }
     fn hop(&self) {
         unsafe {
@@ -488,11 +640,45 @@ impl Lumen {
                 }
                 self.refresh();
             }
+            EDGE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.home), EDGE);
+                }
+                let (k, p) = self.pointer();
+                if k != self.dock_on && p.y as f32 >= self.screens[k].area.bottom() - 3.0 && !self.dock.dragging() {
+                    self.bring_dock(k)?;
+                }
+            }
+            SCREENS => {
+                unsafe {
+                    let _ = KillTimer(Some(self.home), SCREENS);
+                }
+                // Another screen or size: starting over is simplest, and quick.
+                if screens() != self.screens {
+                    if let Ok(e) = std::env::current_exe() {
+                        let _ = std::process::Command::new(e).args(["--after", &std::process::id().to_string(), if ctl::awake() { "awake" } else { "" }]).spawn();
+                        self.act(Do::Exit)?;
+                    }
+                }
+            }
+            BACK => {
+                unsafe {
+                    let _ = KillTimer(Some(self.home), BACK);
+                }
+                self.play.back();
+            }
+            SONG => {
+                if !self.play.tick(&self.ui)? {
+                    unsafe {
+                        let _ = KillTimer(Some(self.home), SONG);
+                    }
+                }
+            }
             // Whatever the Dock would do now would be in the way of the menu.
             FAST if self.menu.shown => {}
             FAST => {
-                self.dock.tick(&self.ui)?;
-                self.dock.decide(&self.ui, &self.wins, self.conf.auto_hide)?;
+                self.dock.tick(&self.dock_ui)?;
+                self.dock.decide(&self.dock_ui, &self.wins, self.conf.auto_hide)?;
                 if let Some((n, q)) = self.spot.due() {
                     std::thread::spawn(move || {
                         unsafe {
@@ -509,7 +695,7 @@ impl Lumen {
                 }
             }
             HOP => {
-                if !self.dock.bounce(&self.ui)? {
+                if !self.dock.bounce(&self.dock_ui)? {
                     unsafe {
                         let _ = KillTimer(Some(self.home), HOP);
                     }
@@ -559,7 +745,10 @@ impl Lumen {
         self.panel.close()?;
         self.cal.close()?;
         self.batt.close()?;
-        self.menu.close(false)
+        self.play.close()?;
+        self.menu.close(false)?;
+        let k = self.from.take().unwrap_or_else(|| self.pointer().0);
+        self.go_to(k)
     }
     fn act(&mut self, what: Do) -> Result<()> {
         match what {
@@ -609,7 +798,7 @@ impl Lumen {
             Do::Startup(s, on) => drop(sys::set_startup(&s, on)),
             Do::Tasks(tab) => {
                 self.tasks.open(tab);
-                self.tasks.show(&mut self.ui, self.groups.clone())?;
+                self.tasks.show(&mut self.tasks_ui, self.groups.clone())?;
                 self.measure = true;
                 let _ = self.look.send(Ask::All);
                 unsafe {
@@ -658,6 +847,23 @@ impl Lumen {
                 let _ = PostMessageW(Some(self.home), QUIT, WPARAM(0), LPARAM(0));
             },
             Do::Ctl(c) => ctl::ask(c),
+            Do::Music(3) => self.player()?,
+            Do::Music(n) => {
+                self.play.ask(&mut self.ui, [play::Cmd::Back, play::Cmd::Toggle, play::Cmd::Next][n as usize % 3])?;
+                self.sung()?;
+            }
+            Do::Keyboard(k) => unsafe {
+                let _ = PostMessageW(Some(sys::hw(self.front)), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(k));
+            },
+            Do::Player(a, title) => {
+                // A browser's window says what it shows.
+                let mine: Vec<_> = self.wins.iter().filter(|w| w.app.id == a.id || w.app.name == a.name).collect();
+                match mine.iter().find(|w| !title.is_empty() && w.title.contains(&title)).or(mine.first()).map(|w| w.hwnd) {
+                    Some(w) => self.act(Do::Activate(w))?,
+                    None if !a.launch.is_empty() => sys::launch(&a.launch, ""),
+                    None => {}
+                }
+            }
             Do::Controls(list) => {
                 self.alone()?;
                 self.panel.open(&self.ui, list)?
@@ -689,16 +895,22 @@ impl Lumen {
     fn theme(&mut self) -> Result<()> {
         self.ui.theme(self.conf.dark())?;
         dark_menus(self.ui.pal.dark);
-        self.bar.restyle(&self.ui)?;
-        self.dock.restyle(&mut self.ui)?;
+        for (t, s) in self.tops.iter_mut().zip(&self.screens) {
+            t.ui = self.ui.on(*s)?;
+            t.bar.restyle(&t.ui)?;
+        }
+        self.dock_ui = self.ui.on(self.screens[self.dock_on])?;
+        self.tasks_ui = self.ui.on(Screen { area: self.tasks_ui.screen, scale: self.tasks_ui.scale })?;
+        self.dock.restyle(&mut self.dock_ui)?;
         self.spot.restyle(&self.ui)?;
         self.panel.restyle(&self.ui)?;
         self.cal.restyle(&self.ui)?;
         self.batt.restyle(&self.ui)?;
+        self.play.restyle(&mut self.ui)?;
         self.pad.restyle(&self.ui)?;
         self.look_at.restyle(&self.ui)?;
         self.menu.restyle(&self.ui)?;
-        self.tasks.restyle(&mut self.ui)?;
+        self.tasks.restyle(&mut self.tasks_ui)?;
         self.looked(self.wins.clone())
     }
     fn search(&mut self) -> Result<()> {
@@ -714,11 +926,11 @@ impl Lumen {
         self.trim_at = Some(Instant::now() + Duration::from_secs(20));
         self.act(d)
     }
-    fn bar_click(&mut self, right: bool) -> Result<()> {
-        let u = self.ui.scale;
-        let y = (bar::TALL * u) as i32;
-        let (part, x) = match self.bar.part() {
-            Some((p, r)) => (p, (r.x * u) as i32),
+    fn bar_click(&mut self, k: usize, right: bool) -> Result<()> {
+        let (u, a) = (self.screens[k].scale, self.screens[k].area);
+        let y = (a.y + bar::TALL * u) as i32;
+        let (part, x) = match self.tops[k].bar.part() {
+            Some((p, r)) => (p, (a.x + r.x * u) as i32),
             // The free part of the bar has the same menu as the sun.
             None if right => {
                 let mut p = POINT::default();
@@ -782,9 +994,24 @@ impl Lumen {
                 tray::click(icon, right, double, x + (14.0 * u) as i32, y);
             }
             Part::Memory => self.act(Do::Tasks(0))?,
+            Part::Keys if right => self.act(Do::Open("ms-settings:regionlanguage".into()))?,
+            Part::Keys => {
+                let (all, now) = sys::keyboards(self.front);
+                let mut m: Vec<Entry> = all.into_iter().map(|k| Entry { ticked: k.id == now, ..entry(k.name, Do::Keyboard(k.id)) }).collect();
+                m.push(line());
+                m.push(entry("Language settings", Do::Open("ms-settings:regionlanguage".into())));
+                self.menu(m, x, y, false)?;
+            }
+            Part::Eyes => {
+                let mut m: Vec<Entry> = vec![];
+                for (who, what, page) in [(&self.uses.0, "microphone", "ms-settings:privacy-microphone"), (&self.uses.1, "camera", "ms-settings:privacy-webcam")] {
+                    m.extend(who.iter().map(|w| entry(format!("{w} is using the {what}"), Do::Open(page.into()))));
+                }
+                self.menu(m, x, y, false)?;
+            }
             Part::Volume if right => self.act(Do::Open("ms-settings:sound".into()))?,
-            Part::Volume | Part::Controls | Part::Net if self.panel.shown => self.panel.close()?,
-            Part::Volume | Part::Controls => {
+            Part::Volume | Part::Controls | Part::Net | Part::Quiet | Part::Awake if self.panel.shown => self.panel.close()?,
+            Part::Volume | Part::Controls | Part::Quiet | Part::Awake => {
                 self.alone()?;
                 self.panel.open(&self.ui, false)?
             }
@@ -799,6 +1026,9 @@ impl Lumen {
                 self.alone()?;
                 self.batt.open(&self.ui)?
             }
+            Part::Song if right => self.act(Do::Music(1))?,
+            Part::Song if self.play.shown => self.play.close()?,
+            Part::Song => self.player()?,
             // Windows' own calendar and notifications.
             Part::Clock if right => self.act(Do::Keys(&[0x5B, 0x4E]))?,
             Part::Clock if self.cal.shown => self.cal.close()?,
@@ -809,13 +1039,23 @@ impl Lumen {
         }
         Ok(())
     }
+    /// Something about the screens is different. Several messages come at once.
+    fn changed(&self) {
+        unsafe {
+            SetTimer(Some(self.home), SCREENS, 600, None);
+        }
+    }
     fn loudness(&mut self) -> Result<()> {
         self.status.0 = sys::volume().map(|(v, m)| ((v * 100.0).round() as u8, m));
         self.top()
     }
 
     fn message(&mut self, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Result<Option<isize>> {
-        let u = self.ui.scale;
+        let u = match h {
+            h if h == self.dock.input || h == self.dock.preview.hwnd() => self.dock_ui.scale,
+            h if h == self.tasks.hwnd() => self.tasks_ui.scale,
+            h => self.tops.iter().find(|t| t.bar.hwnd() == h).map_or(self.ui.scale, |t| t.ui.scale),
+        };
         let (x, y) = (l.0 as i16 as f32 / u, (l.0 >> 16) as i16 as f32 / u);
         if m == WM_MOUSEMOVE && self.tracked != h.0 as isize {
             self.tracked = h.0 as isize;
@@ -852,8 +1092,12 @@ impl Lumen {
             if m == SHELL.load(Relaxed) {
                 // HSHELL_FLASH
                 if w.0 == 0x8006 {
-                    self.dock.attention(&self.ui, l.0)?;
+                    self.dock.attention(&self.dock_ui, l.0)?;
                     self.hop();
+                }
+                // HSHELL_LANGUAGE
+                if w.0 == 8 {
+                    self.top()?;
                 }
                 return Ok(Some(0));
             }
@@ -877,7 +1121,7 @@ impl Lumen {
                                     self.alive = alive;
                                     self.spot.know(&mut self.ui, &w, &g)?;
                                     if std::mem::take(&mut self.measure) && self.tasks.shown {
-                                        self.tasks.feed(&mut self.ui, g.clone())?;
+                                        self.tasks.feed(&mut self.tasks_ui, g.clone())?;
                                     }
                                     self.groups = g;
                                 }
@@ -886,6 +1130,10 @@ impl Lumen {
                                 }
                             }
                             Msg::Cells(c) => self.batt.feed(&self.ui, c)?,
+                            Msg::Songs(s) => {
+                                self.play.feed(&mut self.ui, s)?;
+                                self.sung()?;
+                            }
                             Msg::Notes(n) => {
                                 self.notes = n;
                                 self.badges()?;
@@ -910,22 +1158,28 @@ impl Lumen {
                                 self.status = (v, n);
                                 self.top()?;
                             }
+                            Msg::Uses(m, c, q) => {
+                                self.uses = (m, c, q);
+                                self.top()?;
+                            }
                             Msg::Controls(s) => {
                                 self.status = (s.volume, s.bars);
+                                self.uses.2 = s.quiet == Some(true);
                                 self.panel.feed(&self.ui, s)?;
                                 self.top()?;
                             }
                         }
                     }
                     if !pics.is_empty() {
-                        self.dock.pictures(&mut self.ui, &pics)?;
+                        self.dock.pictures(&mut self.dock_ui, &pics)?;
                         self.spot.redraw(&mut self.ui)?;
+                        self.play.redraw(&mut self.ui)?;
                         if self.pad.shown {
                             self.pad.pictures(&pics);
                             self.pages();
                         }
                         if self.tasks.shown {
-                            self.tasks.paint(&mut self.ui)?;
+                            self.tasks.paint(&mut self.tasks_ui)?;
                         }
                     }
                 }
@@ -936,16 +1190,7 @@ impl Lumen {
                     self.soon();
                     return Ok(None);
                 }
-                WM_DISPLAYCHANGE => {
-                    // Another screen or size: starting over is simplest, and quick.
-                    let now = unsafe { (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32) };
-                    if now != (self.ui.screen.w, self.ui.screen.h) {
-                        if let Ok(e) = std::env::current_exe() {
-                            let _ = std::process::Command::new(e).args(["--after", &std::process::id().to_string()]).spawn();
-                            self.act(Do::Exit)?;
-                        }
-                    }
-                }
+                WM_DISPLAYCHANGE => self.changed(),
                 _ => return Ok(None),
             }
             return Ok(Some(0));
@@ -953,33 +1198,29 @@ impl Lumen {
         if h == self.dock.input {
             match m {
                 WM_MOUSEMOVE => {
-                    let mut p = POINT::default();
-                    unsafe {
-                        let _ = GetCursorPos(&mut p);
-                    }
-                    if w.0 & 1 != 0 && self.dock.carry(&self.ui, p.x as f32 / u, p.y as f32 / u)? {
+                    let p = self.at_dock();
+                    if w.0 & 1 != 0 && self.dock.carry(&self.dock_ui, p.0, p.1)? {
                         return Ok(Some(0));
                     }
-                    self.dock.hush(&self.ui, self.menu.shown)?;
-                    self.dock.moved(&self.ui, p.x as f32 / u)?;
+                    self.dock.hush(&self.dock_ui, self.menu.shown)?;
+                    self.dock.moved(&self.dock_ui, p.0)?;
                     self.fast();
                 }
                 WM_MOUSELEAVE => {
-                    self.dock.left(&self.ui)?;
+                    self.dock.left(&self.dock_ui)?;
                     self.fast();
                 }
                 WM_LBUTTONDOWN => {
-                    let mut p = POINT::default();
+                    let p = self.at_dock();
                     unsafe {
-                        let _ = GetCursorPos(&mut p);
                         SetCapture(h);
                     }
-                    self.dock.moved(&self.ui, p.x as f32 / u)?;
-                    self.dock.press(p.x as f32 / u, p.y as f32 / u)?;
+                    self.dock.moved(&self.dock_ui, p.0)?;
+                    self.dock.press(p.0, p.1)?;
                 }
                 WM_CAPTURECHANGED if self.dock.dragging() => {
                     // Taken away in the middle of it: everything stays as it was.
-                    self.dock.put_down(&self.ui)?;
+                    self.dock.put_down(&self.dock_ui)?;
                     self.soon();
                 }
                 WM_DROPFILES => {
@@ -997,14 +1238,14 @@ impl Lumen {
                     }
                 }
                 WM_LBUTTONUP if self.dock.dragging() => {
-                    let pins = self.dock.put_down(&self.ui)?;
+                    let pins = self.dock.put_down(&self.dock_ui)?;
                     unsafe {
                         let _ = ReleaseCapture();
                         let (mut p, mut r) = (POINT::default(), RECT::default());
                         let _ = (GetCursorPos(&mut p), GetWindowRect(h, &mut r));
                         if p.y < r.top || p.x < r.left || p.x >= r.right {
                             self.tracked = 0;
-                            self.dock.left(&self.ui)?;
+                            self.dock.left(&self.dock_ui)?;
                         }
                     }
                     if let Some(p) = pins {
@@ -1016,7 +1257,7 @@ impl Lumen {
                     unsafe {
                         let _ = ReleaseCapture();
                     }
-                    let d = self.dock.click(&self.ui, m == WM_MBUTTONUP)?;
+                    let d = self.dock.click(&self.dock_ui, m == WM_MBUTTONUP)?;
                     self.act(d)?;
                     self.hop();
                     self.fast();
@@ -1037,9 +1278,10 @@ impl Lumen {
                     unsafe {
                         let _ = GetCursorPos(&mut p);
                     }
-                    let y = self.dock.strip(&self.ui).y as i32 - (30.0 * u) as i32;
+                    let y = self.dock.strip(&self.dock_ui).y as i32 - (30.0 * u) as i32;
+                    self.from = Some(self.dock_on);
                     self.menu(items, p.x, y, true)?;
-                    self.dock.hush(&self.ui, self.menu.shown)?;
+                    self.dock.hush(&self.dock_ui, self.menu.shown)?;
                 }
                 WM_MOUSEACTIVATE => return Ok(Some(MA_NOACTIVATE as isize)),
                 _ => return Ok(None),
@@ -1048,7 +1290,7 @@ impl Lumen {
         }
         if h == self.dock.preview.hwnd() {
             match m {
-                WM_MOUSEMOVE => self.dock.preview.moved(&self.ui, x, y)?,
+                WM_MOUSEMOVE => self.dock.preview.moved(&self.dock_ui, x, y)?,
                 WM_LBUTTONUP => {
                     let d = self.dock.preview.click()?;
                     self.act(d)?;
@@ -1058,16 +1300,29 @@ impl Lumen {
             }
             return Ok(Some(0));
         }
-        if h == self.bar.hwnd() {
+        if self.tops.iter().any(|t| t.edge == h) {
+            if m == WM_MOUSEMOVE {
+                // Only for whoever stays there.
+                unsafe {
+                    SetTimer(Some(self.home), EDGE, 220, None);
+                }
+            }
+            return Ok(if m == WM_MOUSEACTIVATE { Some(MA_NOACTIVATE as isize) } else { None });
+        }
+        if let Some(k) = self.tops.iter().position(|t| t.bar.hwnd() == h) {
+            let t = &mut self.tops[k];
             match m {
-                WM_MOUSEMOVE => self.bar.moved(&self.ui, x)?,
-                WM_MOUSELEAVE => self.bar.hovered(&self.ui, None)?,
+                WM_MOUSEMOVE => t.bar.moved(&t.ui, x)?,
+                WM_MOUSELEAVE => t.bar.hovered(&t.ui, None)?,
                 WM_LBUTTONUP | WM_RBUTTONUP => {
                     // A finger taps without having hovered.
-                    self.bar.moved(&self.ui, x)?;
-                    self.bar_click(m == WM_RBUTTONUP)?
+                    t.bar.moved(&t.ui, x)?;
+                    self.from = Some(k);
+                    let r = self.bar_click(k, m == WM_RBUTTONUP);
+                    self.from = None;
+                    r?
                 }
-                WM_MOUSEWHEEL if self.bar.part().is_some_and(|p| p.0 == Part::Volume) => {
+                WM_MOUSEWHEEL if t.bar.part().is_some_and(|p| p.0 == Part::Volume) => {
                     let n = self.steps.take((w.0 >> 16) as i16 as i32, 120, Instant::now());
                     if n != 0 {
                         sys::change_volume(n as f32 * 0.02);
@@ -1076,6 +1331,7 @@ impl Lumen {
                 }
                 WM_MOUSEACTIVATE => return Ok(Some(MA_NOACTIVATE as isize)),
                 bar::APPBAR => self.soon(),
+                WM_DPICHANGED => self.changed(),
                 _ => return Ok(None),
             }
             return Ok(Some(0));
@@ -1107,6 +1363,33 @@ impl Lumen {
                 WM_KEYDOWN => self.batt.key(&self.ui, w.0 as u16)?,
                 WM_ACTIVATE if w.0 & 0xffff == 0 => self.batt.close()?,
                 WM_CLOSE => self.batt.close()?,
+                _ => return Ok(None),
+            }
+            return Ok(Some(0));
+        }
+        if h == self.play.hwnd() {
+            match m {
+                WM_MOUSEMOVE => self.play.moved(&mut self.ui, x, y)?,
+                WM_MOUSELEAVE => self.play.moved(&mut self.ui, -1.0, -1.0)?,
+                WM_LBUTTONDOWN => self.play.press(&mut self.ui, x, y)?,
+                WM_CAPTURECHANGED => self.play.let_go(&mut self.ui)?,
+                WM_LBUTTONUP => {
+                    let d = self.play.click(&mut self.ui, x, y)?;
+                    self.act(d)?;
+                    self.sung()?;
+                }
+                WM_KEYDOWN => {
+                    self.play.key(&mut self.ui, w.0 as u16)?;
+                    self.sung()?;
+                }
+                WM_ACTIVATE if w.0 & 0xffff == 0 => {
+                    if self.play.left()? {
+                        unsafe {
+                            SetTimer(Some(self.home), BACK, 20, None);
+                        }
+                    }
+                }
+                WM_CLOSE => self.play.close()?,
                 _ => return Ok(None),
             }
             return Ok(Some(0));
@@ -1222,19 +1505,28 @@ impl Lumen {
         }
         if h == self.tasks.hwnd() {
             match m {
-                WM_SIZE if self.tasks.shown && w.0 != SIZE_MINIMIZED as usize => self.tasks.paint(&mut self.ui)?,
-                WM_MOUSEMOVE => self.tasks.moved(&mut self.ui, x, y)?,
-                WM_MOUSELEAVE => self.tasks.moved(&mut self.ui, -1.0, -1.0)?,
+                WM_SIZE if self.tasks.shown && w.0 != SIZE_MINIMIZED as usize => self.tasks.paint(&mut self.tasks_ui)?,
+                WM_MOUSEMOVE => self.tasks.moved(&mut self.tasks_ui, x, y)?,
+                WM_MOUSELEAVE => self.tasks.moved(&mut self.tasks_ui, -1.0, -1.0)?,
                 WM_LBUTTONUP => {
-                    for d in self.tasks.click(&mut self.ui)? {
+                    for d in self.tasks.click(&mut self.tasks_ui)? {
                         self.act(d)?;
                     }
                 }
-                WM_MOUSEWHEEL => self.tasks.wheel(&mut self.ui, (w.0 >> 16) as i16 as f32 / 120.0)?,
-                WM_CHAR => self.tasks.key(&mut self.ui, char::from_u32(w.0 as u32).unwrap_or('\0'))?,
+                WM_MOUSEWHEEL => self.tasks.wheel(&mut self.tasks_ui, (w.0 >> 16) as i16 as f32 / 120.0)?,
+                WM_CHAR => self.tasks.key(&mut self.tasks_ui, char::from_u32(w.0 as u32).unwrap_or('\0'))?,
                 WM_CLOSE => {
                     self.tasks.close();
                     self.trim_at = Some(Instant::now() + Duration::from_secs(3));
+                }
+                // Dragged to a screen where things have another size.
+                WM_DPICHANGED => {
+                    self.tasks_ui = self.ui.on(Screen { area: self.tasks_ui.screen, scale: (w.0 & 0xffff) as f32 / 96.0 })?;
+                    let r = unsafe { *(l.0 as *const RECT) };
+                    unsafe {
+                        SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE)?;
+                    }
+                    self.tasks.paint(&mut self.tasks_ui)?;
                 }
                 WM_GETMINMAXINFO => {
                     let i = unsafe { &mut *(l.0 as *mut MINMAXINFO) };
@@ -1245,6 +1537,42 @@ impl Lumen {
             return Ok(Some(0));
         }
         Ok(None)
+    }
+}
+
+/// Hears at once when somebody starts or stops using the microphone or the camera.
+struct Asked(windows::Win32::System::Registry::HKEY, HANDLE);
+impl Asked {
+    fn new() -> Option<Asked> {
+        use windows::Win32::System::Registry::*;
+        unsafe {
+            let mut k = HKEY::default();
+            RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(sys::ASKED), None, KEY_READ, &mut k).ok().ok()?;
+            let a = Asked(k, CreateEventW(None, false, false, None).ok()?);
+            a.listen();
+            Some(a)
+        }
+    }
+    fn listen(&self) {
+        use windows::Win32::System::Registry::*;
+        unsafe {
+            let _ = RegNotifyChangeKeyValue(self.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.1), true);
+        }
+    }
+}
+trait Wait {
+    fn wait(&self, ms: u32);
+}
+impl Wait for Option<Asked> {
+    fn wait(&self, ms: u32) {
+        match self {
+            Some(a) => {
+                if unsafe { WaitForSingleObject(a.1, ms) } == WAIT_OBJECT_0 {
+                    a.listen();
+                }
+            }
+            None => std::thread::sleep(Duration::from_millis(ms as u64)),
+        }
     }
 }
 
@@ -1397,12 +1725,17 @@ fn main() -> Result<()> {
             SetWinEventHook(a, b, None, Some(noticed), 0, 0, flags);
         }
         ctl::start(|s| send(Msg::Controls(s)));
+        if arg == "--after" && args.get(2).is_some_and(|a| a == "awake") {
+            ctl::ask(ctl::Cmd::Awake(true));
+        }
         look::start(|k| send(Msg::Key(k)));
         // Slow questions are asked elsewhere.
         std::thread::spawn(|| {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let (mut n, mut last) = (0u32, None);
             let mut notes = Default::default();
+            let mut uses = Default::default();
+            let asked = Asked::new();
             loop {
                 if n % 400 == 0 {
                     send(Msg::Apps(sys::installed()));
@@ -1416,8 +1749,17 @@ fn main() -> Result<()> {
                     notes = new.clone();
                     send(Msg::Notes(new));
                 }
+                let mut mic = sys::users("microphone");
+                mic.extend(ctl::recorders().unwrap_or_default());
+                mic.sort();
+                mic.dedup();
+                let u = (mic, sys::users("webcam"), ctl::quiet() == Some(true));
+                if u != uses {
+                    uses = u.clone();
+                    send(Msg::Uses(u.0, u.1, u.2));
+                }
                 n += 1;
-                std::thread::sleep(Duration::from_millis(1500));
+                asked.wait(1500);
             }
         });
         let mut m = MSG::default();
@@ -1428,7 +1770,9 @@ fn main() -> Result<()> {
         tray::stop();
         ME.with(|m| {
             if let Some(mut l) = m.borrow_mut().take() {
-                l.bar.reserve(&l.ui, false);
+                for t in &l.tops {
+                    t.bar.reserve(&t.ui, false);
+                }
                 l.save();
                 // Windows frees all of it anyway. Left in place it would be taken apart while
                 // the process is already being closed, and that crashes.

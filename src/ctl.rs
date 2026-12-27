@@ -5,7 +5,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::*;
 use windows::Devices::Radios::*;
-use windows::Media::Control::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::Storage::FileSystem::*;
@@ -23,15 +22,16 @@ pub enum Cmd {
     Plane(bool),
     Night(bool),
     Saver(bool),
+    /// Do not disturb.
+    Quiet(bool),
+    /// Neither sleep nor turn the screen off.
+    Awake(bool),
     Networks,
     Join(String),
     Output(String),
     Devices,
     /// Name, and whether to connect.
     Device(String, bool),
-    Play,
-    Next,
-    Back,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Net {
@@ -71,10 +71,13 @@ pub struct State {
     pub plane: Option<bool>,
     pub night: Option<bool>,
     pub saver: Option<bool>,
+    pub quiet: Option<bool>,
+    pub awake: bool,
     pub network: Option<String>,
     pub bars: Option<u8>,
     /// `None` until asked for, or when Windows will not tell.
     pub nets: Option<Vec<Net>>,
+    /// Known elsewhere, see `play`.
     pub song: Option<Song>,
     pub outs: Vec<Out>,
     pub devices: Option<Vec<Device>>,
@@ -115,7 +118,7 @@ fn work(r: Receiver<Cmd>, tell: impl Fn(State)) {
                 Err(_) => return,
             }
         }
-        let slow = matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::Plane(_) | Cmd::Join(_) | Cmd::Device(..) | Cmd::Play | Cmd::Next | Cmd::Back);
+        let slow = matches!(c, Cmd::Wifi(_) | Cmd::Bluetooth(_) | Cmd::Plane(_) | Cmd::Join(_) | Cmd::Device(..));
         match c {
             Cmd::Look => {}
             Cmd::Volume(v) => {
@@ -132,14 +135,13 @@ fn work(r: Receiver<Cmd>, tell: impl Fn(State)) {
             Cmd::Plane(on) => drop(set_plane(on)),
             Cmd::Night(on) => drop(set_night(on)),
             Cmd::Saver(on) => set_saver(on),
+            Cmd::Quiet(on) => drop(set_quiet(on)),
+            Cmd::Awake(on) => set_awake(on),
             Cmd::Networks => nets = networks(),
             Cmd::Join(n) => join(&n),
             Cmd::Output(id) => drop(use_output(&id)),
             Cmd::Devices => devices = paired().ok(),
             Cmd::Device(n, on) => drop(link(&n, on)),
-            Cmd::Play => drop(player().and_then(|p| p.TryTogglePlayPauseAsync()?.join())),
-            Cmd::Next => drop(player().and_then(|p| p.TrySkipNextAsync()?.join())),
-            Cmd::Back => drop(player().and_then(|p| p.TrySkipPreviousAsync()?.join())),
         }
         let look = |nets: &Option<Vec<Net>>, d: &Option<Vec<Device>>| State { nets: nets.clone(), devices: d.clone(), ..read() };
         tell(look(&nets, &devices));
@@ -167,10 +169,12 @@ pub fn read() -> State {
         plane: plane().ok(),
         night: night(),
         saver: saver(),
+        quiet: quiet(),
+        awake: awake(),
         network: name(),
         bars: sys::network(),
         nets: None,
-        song: song().ok(),
+        song: None,
         outs: outputs().unwrap_or_default(),
         devices: None,
     }
@@ -245,6 +249,45 @@ fn set_saver(on: bool) {
     }
 }
 
+/// Whether notifications are held back.
+pub fn quiet() -> Option<bool> {
+    let (mut d, mut len, mut stamp) = ([0u32; 16], 64, 0);
+    let r = unsafe { NtQueryWnfStateData(&0x0d83063ea3bf1c75, std::ptr::null(), std::ptr::null(), &mut stamp, d.as_mut_ptr(), &mut len) };
+    (r == 0 && len >= 4).then(|| d[0] != 0)
+}
+/// What the bell in Windows' own calendar uses. Not documented either.
+fn set_quiet(on: bool) -> Result<()> {
+    unsafe {
+        let o: IUnknown = CoCreateInstance(&GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf), None, CLSCTX_ALL)?;
+        let mut p = std::ptr::null_mut();
+        o.query(&GUID::from_u128(0x6bff4732_81ec_4ffb_ae67_b6c1bc29631f), &mut p).ok()?;
+        let q = IUnknown::from_raw(p);
+        let table = *(q.as_raw() as *const *const usize);
+        let set: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR) -> HRESULT = std::mem::transmute(*table.add(4));
+        set(q.as_raw(), if on { w!("Microsoft.QuietHoursProfile.PriorityOnly") } else { w!("Microsoft.QuietHoursProfile.Unrestricted") }).ok()?;
+    }
+    for _ in 0..20 {
+        if quiet() == Some(on) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    Ok(())
+}
+
+static AWAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn awake() -> bool {
+    AWAKE.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Holds for as long as the thread that asked is there, so it ends with Lumen at the latest.
+fn set_awake(on: bool) {
+    use windows::Win32::System::Power::*;
+    let how = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+    if unsafe { SetThreadExecutionState(how) }.0 != 0 {
+        AWAKE.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 const NIGHT: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate");
 fn night_data() -> Option<Vec<u8>> {
     use windows::Win32::System::Registry::*;
@@ -288,15 +331,6 @@ fn name() -> Option<String> {
     let p = windows::Networking::Connectivity::NetworkInformation::GetInternetConnectionProfile().ok()?;
     Some(p.ProfileName().ok()?.to_string()).filter(|n| !n.is_empty())
 }
-fn player() -> Result<GlobalSystemMediaTransportControlsSession> {
-    GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetCurrentSession()
-}
-fn song() -> Result<Song> {
-    let p = player()?;
-    let m = p.TryGetMediaPropertiesAsync()?.join()?;
-    let playing = p.GetPlaybackInfo()?.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    Ok(Song { title: m.Title()?.to_string(), artist: m.Artist()?.to_string(), playing })
-}
 
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::*;
@@ -309,6 +343,25 @@ unsafe fn text(p: PWSTR) -> String {
     let s = p.to_string().unwrap_or_default();
     CoTaskMemFree(Some(p.0 as _));
     s
+}
+/// Who records sound at the moment. Windows' own list of who uses the microphone leaves some out.
+pub fn recorders() -> Result<Vec<String>> {
+    let mut out = vec![];
+    unsafe {
+        let all = sounds()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        for i in 0..all.GetCount()? {
+            let Ok(m) = all.Item(i)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+            let s = m.GetSessionEnumerator()?;
+            for i in 0..s.GetCount()? {
+                let one = s.GetSession(i)?;
+                if one.GetState()? == AudioSessionStateActive {
+                    let pid = one.cast::<IAudioSessionControl2>()?.GetProcessId().unwrap_or(0);
+                    out.extend((pid > 4).then(|| sys::called(pid)).flatten());
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 fn ends(state: DEVICE_STATE) -> Result<Vec<(String, String, IMMDevice)>> {
     unsafe {
@@ -522,7 +575,7 @@ mod tests {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
         let s = super::read();
-        println!("volume {:?} bright {:?} wifi {:?} bluetooth {:?} network known {} song {}", s.volume, s.bright, s.wifi, s.bluetooth, s.network.is_some(), s.song.is_some());
+        println!("volume {:?} bright {:?} wifi {:?} bluetooth {:?} network known {}", s.volume, s.bright, s.wifi, s.bluetooth, s.network.is_some());
         println!("outputs {} using {} devices {:?} notes allowed {}", s.outs.len(), s.outs.iter().filter(|o| o.on).count(), super::paired().map(|d| (d.len(), d.iter().filter(|d| d.on).count(), d.iter().filter(|d| d.sound).count())), crate::sys::notes().is_some());
         if let Some(o) = s.outs.iter().find(|o| o.on) {
             println!("output again {:?}", super::use_output(&o.id));

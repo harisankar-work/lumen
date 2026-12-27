@@ -86,7 +86,7 @@ impl Menu {
             return Ok(());
         }
         let u = ui.scale;
-        let (px, py) = (x as f32 / u, y as f32 / u);
+        let (px, py) = ((x as f32 - ui.screen.x) / u, (y as f32 - ui.screen.y) / u);
         let (sw, sh) = (ui.screen.w / u, ui.screen.h / u);
         let mut w = 0f32;
         for e in &items {
@@ -99,7 +99,7 @@ impl Menu {
         let left = if up { px - w / 2.0 } else { px }.clamp(8.0, (sw - w - 8.0).max(8.0));
         let top = if up { py - h } else { py + 4.0 };
         (self.items, self.rows, self.size, self.pick, self.from) = (items, rows.into_iter().map(|r| rect(r.x + EDGE, r.y + EDGE, r.w, r.h)).collect(), (w, h), None, (x, y));
-        let r = rect((left - EDGE) * u, (top - EDGE) * u, (w + EDGE * 2.0) * u, (h + EDGE * 2.0) * u);
+        let r = rect(ui.screen.x + (left - EDGE) * u, ui.screen.y + (top - EDGE) * u, (w + EDGE * 2.0) * u, (h + EDGE * 2.0) * u);
         self.glass.resize_overlay(r.w, r.h)?;
         self.glass.move_to(Shape { rect: rect(EDGE, EDGE, w, h).scale(u), radius: 14.0 * u }, None)?;
         ui.lens(&self.glass, 460.0, ui.screen.h / u)?;

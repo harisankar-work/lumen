@@ -20,12 +20,20 @@ pub struct State {
     pub net: Option<u8>,
     pub battery: Option<(u8, bool)>,
     pub clock: String,
+    /// How the keyboard is set, if there is a choice.
+    pub keys: String,
+    /// Who uses the microphone and the camera.
+    pub mic: Vec<String>,
+    pub cam: Vec<String>,
+    pub quiet: bool,
+    pub awake: bool,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Part {
     Logo,
     App,
     Search,
+    Song,
     Tray(usize),
     Memory,
     Volume,
@@ -33,6 +41,10 @@ pub enum Part {
     Battery,
     Controls,
     Clock,
+    Keys,
+    Eyes,
+    Quiet,
+    Awake,
 }
 
 pub struct Bar {
@@ -44,6 +56,7 @@ pub struct Bar {
     hits: Vec<(Rect, Part)>,
     on: bool,
     tray: Vec<(std::rc::Rc<Bitmap>, String)>,
+    song: Option<crate::play::Tag>,
 }
 
 pub fn clock() -> String {
@@ -57,9 +70,9 @@ pub fn clock() -> String {
 }
 
 impl Bar {
-    pub fn new(ui: &Ui) -> Result<Bar> {
-        let r = rect(0.0, 0.0, ui.screen.w, (TALL * ui.scale).round());
-        let over = Overlay::new(ui, create(APP, "Lumen Bar", LAYER, WS_POPUP, r)?)?;
+    pub fn new(ui: &Ui, name: &str) -> Result<Bar> {
+        let r = rect(ui.screen.x, ui.screen.y, ui.screen.w, (TALL * ui.scale).round());
+        let over = Overlay::new(ui, create(APP, name, LAYER, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
         glass.style(&ui.style, &ui.pal)?;
         // The rim shows only along the lower edge.
@@ -68,7 +81,7 @@ impl Bar {
         over.root.Children()?.InsertAtTop(&glass.root)?;
         let page = ui.gfx.layer()?;
         glass.content.Children()?.InsertAtTop(&page.visual)?;
-        let b = Bar { over, glass, page, state: State::default(), hover: None, hits: vec![], on: true, tray: vec![] };
+        let b = Bar { over, glass, page, state: State::default(), hover: None, hits: vec![], on: true, tray: vec![], song: None };
         b.reserve(ui, true);
         place(b.over.hwnd, r, true);
         Ok(b)
@@ -85,10 +98,10 @@ impl Bar {
                 return;
             }
             SHAppBarMessage(ABM_NEW, &mut d);
-            d.rc = RECT { left: 0, top: 0, right: ui.screen.w as i32, bottom: (TALL * ui.scale).round() as i32 };
+            d.rc = RECT { left: ui.screen.x as i32, top: ui.screen.y as i32, right: ui.screen.right() as i32, bottom: ui.screen.y as i32 + (TALL * ui.scale).round() as i32 };
             SHAppBarMessage(ABM_QUERYPOS, &mut d);
-            d.rc.top = 0;
-            d.rc.bottom = (TALL * ui.scale).round() as i32;
+            d.rc.top = ui.screen.y as i32;
+            d.rc.bottom = d.rc.top + (TALL * ui.scale).round() as i32;
             SHAppBarMessage(ABM_SETPOS, &mut d);
         }
     }
@@ -116,12 +129,30 @@ impl Bar {
         self.hover = None;
         self.paint(ui)
     }
+    pub fn set_song(&mut self, ui: &Ui, s: Option<crate::play::Tag>) -> Result<()> {
+        if s != self.song {
+            self.song = s;
+            self.paint(ui)?;
+        }
+        Ok(())
+    }
+    /// The middle of the song's button.
+    pub fn song_at(&self) -> Option<f32> {
+        self.hits.iter().find(|h| h.1 == Part::Song).map(|h| h.0.cx())
+    }
     fn paint(&mut self, ui: &Ui) -> Result<()> {
+        let song = self.song.clone();
         let (pal, s, hover) = (ui.pal, self.state.clone(), self.hover);
         let mut hits = vec![];
         let tray = &self.tray;
         // What a small icon is called shows where the title is.
-        let tip = if let Some(Part::Tray(i)) = hover { tray.get(i).map(|t| t.1.clone()) } else { None };
+        let tip = match hover {
+            Some(Part::Tray(i)) => tray.get(i).map(|t| t.1.clone()),
+            Some(Part::Eyes) => Some([("Microphone", &s.mic), ("Camera", &s.cam)].iter().filter(|u| !u.1.is_empty()).map(|u| format!("{}: {}", u.0, u.1.join(", "))).collect::<Vec<_>>().join("   ")),
+            Some(Part::Quiet) => Some("Do Not Disturb is on".into()),
+            Some(Part::Awake) => Some("This computer is kept awake".into()),
+            _ => None,
+        };
         self.page.paint(ui.screen.w / ui.scale, TALL, ui.scale, |p| {
             let ink = pal.text;
             let mut put = |p: &Painter, r: Rect, part| {
@@ -140,11 +171,6 @@ impl Bar {
             put(p, mid(x, w), Part::App);
             p.text(name, mid(x + 10.0, w - 18.0), ts(13.5, 700, ink));
             x += w + 4.0;
-            if let Some(t) = &tip {
-                p.text(t, mid(x + 6.0, (p.size.0 * 0.46 - x).max(0.0)), ts(13.0, 500, ink));
-            } else if s.title != s.app {
-                p.text(&s.title, mid(x + 6.0, (p.size.0 * 0.46 - x).max(0.0)), ts(13.0, 400, pal.dim));
-            }
             let mut r = p.size.0 - 8.0;
             let w = p.measure(&s.clock, 13.0, 600) + 20.0;
             r -= w;
@@ -153,6 +179,17 @@ impl Bar {
             r -= 32.0;
             put(p, mid(r, 32.0), Part::Controls);
             p.icon('\u{E9E9}', mid(r, 32.0), 15.0, ink);
+            // Orange for the microphone, green for the camera.
+            let eyes = [(!s.mic.is_empty(), 0xff9f0a), (!s.cam.is_empty(), 0x30d158)];
+            let n = eyes.iter().filter(|e| e.0).count() as f32;
+            if n > 0.0 {
+                let w = n * 11.0 + 9.0;
+                r -= w;
+                put(p, mid(r, w), Part::Eyes);
+                for (i, e) in eyes.iter().filter(|e| e.0).enumerate() {
+                    p.circle(r + 10.0 + i as f32 * 11.0, TALL / 2.0, 3.6, smooth_shapes::color::rgb(e.1));
+                }
+            }
             if let Some((n, plugged)) = s.battery {
                 let t = format!("{n}%");
                 let w = p.measure(&t, 12.5, 500) + 44.0;
@@ -177,6 +214,19 @@ impl Bar {
                 put(p, mid(r, 32.0), Part::Volume);
                 p.icon(match (mute, v) { (true, _) => '\u{E74F}', (_, 0) => '\u{E992}', (_, 1..=33) => '\u{E993}', (_, 34..=66) => '\u{E994}', _ => '\u{E995}' }, mid(r, 32.0), 15.0, ink);
             }
+            if !s.keys.is_empty() {
+                let w = p.measure(&s.keys, 12.0, 600) + 18.0;
+                r -= w;
+                put(p, mid(r, w), Part::Keys);
+                p.text(&s.keys, mid(r, w), tc(12.0, 600, ink));
+            }
+            for (on, glyph, part) in [(s.quiet, '\u{E7ED}', Part::Quiet), (s.awake, '\u{EC32}', Part::Awake)] {
+                if on {
+                    r -= 28.0;
+                    put(p, mid(r, 28.0), part);
+                    p.icon(glyph, mid(r, 28.0), 14.0, ink);
+                }
+            }
             let t = format!("{}%", s.memory);
             let w = p.measure(&t, 12.5, 500) + 40.0;
             r -= w;
@@ -187,10 +237,28 @@ impl Bar {
             r -= 32.0;
             put(p, mid(r, 32.0), Part::Search);
             p.icon('\u{E721}', mid(r, 32.0), 14.0, ink);
+            if let Some(m) = &song {
+                let t = p.measure(&m.title, 12.5, 500).min(130.0) + 2.0;
+                r -= t + 38.0;
+                put(p, mid(r, t + 38.0), Part::Song);
+                let c = mid(r + 8.0, 18.0).center(18.0, 18.0);
+                match (&m.cover, m.playing) {
+                    (Some(b), true) => p.image(b, c, 4.0, 1.0),
+                    (None, true) => p.icon('\u{E8D6}', c, 14.0, ink),
+                    (_, false) => p.icon('\u{E769}', c, 12.0, pal.dim),
+                }
+                p.text(&m.title, mid(r + 32.0, t), ts(12.5, 500, if m.playing { ink } else { pal.dim }));
+            }
             for (i, (b, _)) in tray.iter().enumerate().take(12) {
                 r -= 28.0;
                 put(p, mid(r, 28.0), Part::Tray(i));
                 p.image_fit(b, mid(r, 28.0).center(16.0, 16.0), 1.0);
+            }
+            let room = ((p.size.0 * 0.46).min(r - 12.0) - x).max(0.0);
+            if let Some(t) = &tip {
+                p.text(t, mid(x + 6.0, room), ts(13.0, 500, ink));
+            } else if s.title != s.app {
+                p.text(&s.title, mid(x + 6.0, room), ts(13.0, 400, pal.dim));
             }
         })?;
         self.hits = hits;

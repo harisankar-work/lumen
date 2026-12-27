@@ -279,7 +279,7 @@ pub struct Batt {
     glass: Glass,
     page: Layer,
     pub shown: bool,
-    cells: Vec<Cell>,
+    pub cells: Vec<Cell>,
     /// By name: others come and go.
     chosen: String,
     hits: Vec<(Rect, Hit)>,
@@ -289,7 +289,7 @@ impl Batt {
     pub fn new(ui: &Ui) -> Result<Batt> {
         let u = ui.scale;
         let (w, h) = (WIDE + SIDE * 2.0, HIGH + TOP + SIDE);
-        let r = rect(ui.screen.w - (w - SIDE + 10.0) * u, crate::bar::TALL * u, w * u, h * u);
+        let r = rect(ui.screen.right() - (w - SIDE + 10.0) * u, ui.screen.y + crate::bar::TALL * u, w * u, h * u);
         let ex = WINDOW_EX_STYLE(LAYER.0 & !WS_EX_NOACTIVATE.0);
         let over = Overlay::new(ui, create(APP, "Lumen Battery", ex, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;

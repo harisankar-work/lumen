@@ -119,7 +119,7 @@ fn near(d: f32) -> (f32, f32) {
 
 impl Dock {
     pub fn new(ui: &Ui) -> Result<Dock> {
-        let r = rect(0.0, ui.screen.bottom() - VIEW * ui.scale, ui.screen.w, VIEW * ui.scale);
+        let r = rect(ui.screen.x, ui.screen.bottom() - VIEW * ui.scale, ui.screen.w, VIEW * ui.scale);
         let view = Overlay::new(ui, create(APP, "Lumen Dock", THROUGH, WS_POPUP, r)?)?;
         let input = create(APP, "Lumen Dock input", LAYER, WS_POPUP, rect(0.0, 0.0, 10.0, 10.0))?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
@@ -202,7 +202,7 @@ impl Dock {
     pub fn update(&mut self, ui: &mut Ui, pins: &[App], wins: &[Win], alive: &[String], bottom: f32, front: isize) -> Result<()> {
         if bottom != self.bottom {
             self.bottom = bottom;
-            place(self.view.hwnd, rect(0.0, bottom - VIEW * ui.scale, ui.screen.w, VIEW * ui.scale), true);
+            place(self.view.hwnd, rect(ui.screen.x, bottom - VIEW * ui.scale, ui.screen.w, VIEW * ui.scale), true);
         }
         self.front = front;
         self.hops.retain(|id, (until, call)| *until > Instant::now() && !wins.iter().any(|w| w.app.id == *id && (!*call || w.hwnd == front)));
@@ -479,6 +479,10 @@ impl Dock {
         go(&self.view.root, h!("Offset.Y"), None, to, Some(if away { Spring::new(15.0, 1.0) } else { MOVE }), Duration::ZERO)?;
         self.touch(ui);
         Ok(())
+    }
+    /// Come up from below, on a screen it has just been brought to.
+    pub fn rise(&self, ui: &Ui) -> Result<()> {
+        go(&self.view.root, h!("Offset.Y"), Some((TALL + FOOT + 40.0) * ui.scale), 0.0, Some(MOVE), Duration::ZERO)
     }
     /// Nothing of ours over films and games.
     pub fn fullscreen(&mut self, ui: &Ui, on: bool) {
@@ -787,7 +791,7 @@ impl Preview {
         let (w, h) = (n as f32 * cw + 12.0, ch + 12.0);
         let full = ((w + EDGE * 2.0) * u, (h + EDGE * 2.0) * u);
         let left = (x - full.0 / 2.0).clamp(-EDGE * u, (ui.screen.w - full.0 + EDGE * u).max(-EDGE * u));
-        let r = rect(left.round(), (y - full.1 + EDGE * u).round(), full.0, full.1);
+        let r = rect((ui.screen.x + left).round(), (y - full.1 + EDGE * u).round(), full.0, full.1);
         self.wins = wins[..n.min(wins.len())].to_vec();
         self.app = app.into();
         self.cards = (0..n).map(|i| (rect(EDGE + 6.0 + i as f32 * cw, EDGE + 6.0, cw, ch), rect(EDGE + 6.0 + i as f32 * cw + cw - 30.0, EDGE + 11.0, 22.0, 22.0), self.wins[i])).collect();

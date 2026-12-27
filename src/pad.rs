@@ -86,7 +86,7 @@ impl Pad {
     pub fn new(ui: &Ui) -> Result<Pad> {
         let u = ui.scale;
         let top = (crate::bar::TALL * u).round();
-        let r = rect(0.0, top, ui.screen.w, ui.screen.h - top);
+        let r = rect(ui.screen.x, ui.screen.y + top, ui.screen.w, ui.screen.h - top);
         let ex = WINDOW_EX_STYLE(LAYER.0 & !WS_EX_NOACTIVATE.0);
         let over = Overlay::new(ui, create(APP, "Lumen Launchpad", ex, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
@@ -149,7 +149,7 @@ impl Pad {
         self.fill(ui)?;
         if matches!(ui.style.backdrop, Backdrop::Live) {
             let (w, h) = ((self.size.0 * ui.scale) as i32, (self.size.1 * ui.scale) as i32);
-            if let Some(mut p) = crate::sys::screen(0, (ui.screen.h as i32) - h, w, h, SMALL) {
+            if let Some(mut p) = crate::sys::screen(ui.screen.x as i32, ui.screen.bottom() as i32 - h, w, h, SMALL) {
                 soften(&mut p);
                 self.behind.paint(p.w as f32, p.h as f32, 1.0, |q| q.raw(p.w, p.h, &p.bgra))?;
                 self.behind.stretch()?;

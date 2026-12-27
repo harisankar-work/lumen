@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -44,6 +45,12 @@ pub enum Do {
     Exit,
     Ctl(crate::ctl::Cmd),
     Controls(bool),
+    /// Back, play or pause, next, or the card with what plays.
+    Music(u8),
+    /// Set the keyboard, by Windows' number for it.
+    Keyboard(isize),
+    /// The window of a player that plays this.
+    Player(sys::App, String),
     Nothing,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -103,6 +110,13 @@ pub struct Overlay {
     pub root: ContainerVisual,
     _target: DesktopWindowTarget,
 }
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
 impl Overlay {
     pub fn new(ui: &Ui, hwnd: HWND) -> Result<Overlay> {
         unsafe {
@@ -117,21 +131,84 @@ impl Overlay {
     }
 }
 
-/// Devices, colours and pictures for everybody.
+/// A screen: where it is, in physical pixels, and how large things are on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub area: Rect,
+    pub scale: f32,
+}
+fn about(m: HMONITOR) -> MONITORINFO {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetMonitorInfoW(m, &mut i);
+    }
+    i
+}
+fn area(r: RECT) -> Rect {
+    rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
+}
+/// All screens, the main one first and the others from left to right.
+pub fn screens() -> Vec<Screen> {
+    // To see how several look with only one at hand.
+    #[cfg(debug_assertions)]
+    if let Ok(t) = std::env::var("LUMEN_SCREENS") {
+        // From a file they can come and go.
+        let t = t.strip_prefix('@').map_or(t.clone(), |f| std::fs::read_to_string(f).unwrap().trim().into());
+        return t.split(';').map(|s| s.split(',').map(|n| n.parse().unwrap()).collect::<Vec<f32>>()).map(|n| Screen { area: rect(n[0], n[1], n[2], n[3]), scale: n[4] }).collect();
+    }
+    unsafe extern "system" fn one(m: HMONITOR, _: HDC, _: *mut RECT, to: LPARAM) -> BOOL {
+        (*(to.0 as *mut Vec<HMONITOR>)).push(m);
+        BOOL(1)
+    }
+    let mut all: Vec<HMONITOR> = vec![];
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(one), LPARAM(&mut all as *mut _ as isize));
+    }
+    let mut out: Vec<(bool, Screen)> = all.into_iter().map(|m| {
+        let (i, mut x, mut y) = (about(m), 96, 96);
+        unsafe {
+            let _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(m, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut x, &mut y);
+        }
+        (i.dwFlags & 1 == 0, Screen { area: area(i.rcMonitor), scale: x as f32 / 96.0 })
+    }).filter(|s| s.1.area.w > 0.0).collect();
+    out.sort_by(|a, b| (a.0, a.1.area.x, a.1.area.y).partial_cmp(&(b.0, b.1.area.x, b.1.area.y)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<Screen> = out.into_iter().map(|s| s.1).collect();
+    if out.is_empty() {
+        // For a moment while a laptop is opened or closed.
+        unsafe { out.push(Screen { area: rect(0.0, 0.0, GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32), scale: windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0 }) };
+    }
+    out
+}
+/// The lower edge of what the taskbar leaves of a screen.
+pub fn floor(s: &Screen) -> f32 {
+    let m = unsafe { MonitorFromPoint(POINT { x: s.area.cx() as i32, y: s.area.cy() as i32 }, MONITOR_DEFAULTTONEAREST) };
+    (about(m).rcWork.bottom as f32).clamp(s.area.y, s.area.bottom())
+}
+/// The screen a point is on, or the first.
+pub fn screen_at(all: &[Screen], x: f32, y: f32) -> usize {
+    all.iter().position(|s| s.area.contains(x, y)).unwrap_or(0)
+}
+
+/// Pictures of programs, the same for every screen.
+#[derive(Default)]
+struct Pics {
+    icons: HashMap<String, Option<Rc<Bitmap>>>,
+    /// Who loads pictures without holding up the drawing.
+    fetch: Option<std::sync::mpsc::Sender<String>>,
+}
+/// Devices, colours and pictures for everything on one screen.
 pub struct Ui {
     pub gfx: Rc<Gfx>,
     pub scale: f32,
     pub pal: Palette,
-    pub style: GlassStyle,
-    /// The main screen, in physical pixels.
+    pub style: Rc<GlassStyle>,
+    /// In physical pixels.
     pub screen: Rect,
     pub glass_icons: bool,
     pub bend: bool,
     /// Off: plain, solid panels, for whoever does not like to look through them.
     pub glass: bool,
-    icons: HashMap<String, Option<Rc<Bitmap>>>,
-    /// Who loads pictures without holding up the drawing.
-    pub fetch: Option<std::sync::mpsc::Sender<String>>,
+    pics: Rc<std::cell::RefCell<Pics>>,
 }
 pub const BLUE: Color = rgb(0x0a84ff);
 
@@ -154,18 +231,22 @@ pub fn system_dark() -> bool {
 fn clear() -> bool {
     sys::reg_u32(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency") != Some(0)
 }
-fn style(gfx: &Rc<Gfx>, scale: f32, dark: bool, glass: bool) -> Result<GlassStyle> {
-    GlassStyle::new(gfx, if glass && clear() { Backdrop::Live } else { Backdrop::Solid }, scale, if dark { 0.75 } else { 0.42 })
+fn style(gfx: &Rc<Gfx>, scale: f32, dark: bool, glass: bool) -> Result<Rc<GlassStyle>> {
+    GlassStyle::new(gfx, if glass && clear() { Backdrop::Live } else { Backdrop::Solid }, scale, if dark { 0.75 } else { 0.42 }).map(Rc::new)
 }
 
 impl Ui {
-    pub fn new(dark: bool, glass: bool) -> Result<Ui> {
-        unsafe {
-            let gfx = Gfx::new()?;
-            let scale = windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0;
-            let screen = rect(0.0, 0.0, GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
-            Ok(Ui { style: style(&gfx, scale, dark, glass)?, pal: palette(dark), gfx, scale, screen, glass_icons: true, bend: true, glass, icons: HashMap::new(), fetch: None })
-        }
+    pub fn new(dark: bool, glass: bool, s: Screen) -> Result<Ui> {
+        let gfx = Gfx::new()?;
+        Ok(Ui { style: style(&gfx, s.scale, dark, glass)?, pal: palette(dark), gfx, scale: s.scale, screen: s.area, glass_icons: true, bend: true, glass, pics: Default::default() })
+    }
+    /// The same on another screen.
+    pub fn on(&self, s: Screen) -> Result<Ui> {
+        let style = if s.scale == self.scale { self.style.clone() } else { style(&self.gfx, s.scale, self.pal.dark, self.glass)? };
+        Ok(Ui { gfx: self.gfx.clone(), scale: s.scale, pal: self.pal, style, screen: s.area, glass_icons: self.glass_icons, bend: self.bend, glass: self.glass, pics: self.pics.clone() })
+    }
+    pub fn fetch_with(&self, f: std::sync::mpsc::Sender<String>) {
+        self.pics.borrow_mut().fetch = Some(f);
     }
     /// The transparency was switched since the glass was made.
     pub fn stale(&self) -> bool {
@@ -177,27 +258,28 @@ impl Ui {
         Ok(())
     }
     pub fn icon(&mut self, what: &str) -> Option<Rc<Bitmap>> {
-        if let Some(i) = self.icons.get(what) {
+        let mut all = self.pics.borrow_mut();
+        if let Some(i) = all.icons.get(what) {
             return i.clone();
         }
-        if self.icons.len() > 300 {
-            self.icons.clear();
+        if all.icons.len() > 300 {
+            all.icons.clear();
         }
-        if let Some(f) = &self.fetch {
+        if let Some(f) = &all.fetch {
             let _ = f.send(what.into());
-            self.icons.insert(what.into(), None);
+            all.icons.insert(what.into(), None);
             return None;
         }
         let i = sys::icon(what, 128).map(|p| Bitmap::new(p.w, p.h, p.bgra));
-        self.icons.insert(what.into(), i.clone());
+        all.icons.insert(what.into(), i.clone());
         i
     }
     pub fn got_icon(&mut self, what: String, p: Option<sys::Pixels>) {
-        self.icons.insert(what, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+        self.pics.borrow_mut().icons.insert(what, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
     }
     /// Forget the pictures nobody needs at hand.
     pub fn keep(&mut self, need: impl Fn(&str) -> bool) {
-        self.icons.retain(|k, _| need(k));
+        self.pics.borrow_mut().icons.retain(|k, _| need(k));
     }
     /// Turn the edge of a piece of glass into a lens, `h` DIPs high, if that is wanted.
     pub fn edge(&self, g: &Glass, h: f32) -> Result<()> {
@@ -393,5 +475,20 @@ pub fn guard(pid: u32) {
         if unsafe { MessageBoxW(None, &t, w!("Lumen"), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST) } == IDYES {
             let _ = std::env::current_exe().and_then(|e| std::process::Command::new(e).spawn());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn points_and_screens() {
+        // A laptop with a screen above and one to the left of it.
+        let s = |x, y, w, h| Screen { area: rect(x, y, w, h), scale: 1.0 };
+        let all = [s(0.0, 0.0, 2880.0, 1800.0), s(-1920.0, 0.0, 1920.0, 1080.0), s(200.0, -1440.0, 2560.0, 1440.0)];
+        assert_eq!(screen_at(&all, 5.0, 5.0), 0);
+        assert_eq!(screen_at(&all, -5.0, 5.0), 1);
+        assert_eq!(screen_at(&all, 300.0, -5.0), 2);
+        assert_eq!(screen_at(&all, 9000.0, 9000.0), 0);
     }
 }

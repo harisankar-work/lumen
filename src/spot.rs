@@ -114,7 +114,7 @@ impl Spot {
     pub fn new(ui: &Ui) -> Result<Spot> {
         let u = ui.scale;
         let (w, h) = (WIDE + EDGE * 2.0, FIELD + ROW * MOST as f32 + 16.0 + EDGE * 2.0);
-        let r = rect(((ui.screen.w - w * u) / 2.0).round(), (ui.screen.h * 0.2 - EDGE * u).round(), w * u, h * u);
+        let r = rect((ui.screen.x + (ui.screen.w - w * u) / 2.0).round(), (ui.screen.y + ui.screen.h * 0.2 - EDGE * u).round(), w * u, h * u);
         let ex = WINDOW_EX_STYLE(LAYER.0 & !WS_EX_NOACTIVATE.0);
         let over = Overlay::new(ui, create(APP, "Lumen Search", ex, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
