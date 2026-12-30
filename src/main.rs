@@ -892,6 +892,12 @@ impl Lumen {
                 self.theme()?;
             }
             Do::Copy(s) => copy(self.home, &s),
+            Do::Credits => {
+                let f = data_dir().join("credits.txt");
+                if std::fs::write(&f, include_str!("../CREDITS.txt")).is_ok() {
+                    sys::launch(&f.to_string_lossy(), "");
+                }
+            }
             Do::Startup(s, on) => drop(sys::set_startup(&s, on)),
             Do::Tasks(tab) => {
                 self.tasks.open(tab);
@@ -1052,7 +1058,7 @@ impl Lumen {
                 let t = |s: &str, d, k| Entry { ticked: k, ..entry(s, d) };
                 let mut m = vec![
                     entry(if self.hotkey.is_empty() { "Search".into() } else { format!("Search\t{}", self.hotkey) }, Do::Search),
-                    entry("Launchpad", Do::Pad),
+                    entry("All apps", Do::Pad),
                     entry("Task Manager", Do::Tasks(0)),
                     entry("Startup programs", Do::Tasks(2)),
                     entry("Windows Settings", Do::Open("ms-settings:".into())),
@@ -1063,7 +1069,7 @@ impl Lumen {
                     t("Start Lumen with Windows", Do::Autostart(!sys::autostart()), sys::autostart()),
                     line(),
                     t("Quick Look: Space shows a file", Do::QuickLook(self.conf.no_look), !self.conf.no_look),
-                    t("Liquid glass", Do::Glass(self.conf.no_glass), !self.conf.no_glass),
+                    t("Glass", Do::Glass(self.conf.no_glass), !self.conf.no_glass),
                     t("Glass app icons", Do::GlassIcons(self.conf.plain_icons), !self.conf.plain_icons),
                     t("Thick glass edges", Do::Bend(self.conf.flat_glass), !self.conf.flat_glass),
                     line(),
@@ -1076,6 +1082,7 @@ impl Lumen {
                     entry("Restart…", Do::Power(Power::Restart)),
                     entry("Shut down…", Do::Power(Power::Off)),
                     line(),
+                    entry("Credits and licences", Do::Credits),
                     entry("Quit Lumen, back to Windows taskbar", Do::Exit),
                 ];
                 if self.conf.no_glass {
@@ -1246,7 +1253,7 @@ impl Lumen {
                                 self.badges()?;
                             }
                             Msg::Apps(a) => {
-                                // Launchpad should open with its first page complete.
+                                // All apps should open with its first page complete.
                                 for a in a.iter().take(self.pad.first()) {
                                     self.ui.icon(&a.launch);
                                 }
@@ -1376,7 +1383,7 @@ impl Lumen {
                     if items.is_empty() {
                         items = vec![
                             Entry { ticked: self.conf.auto_hide, ..entry("Always hide the Dock until needed", Do::AutoHide(!self.conf.auto_hide)) },
-                            Entry { ticked: !self.conf.no_glass, ..entry("Liquid glass", Do::Glass(self.conf.no_glass)) },
+                            Entry { ticked: !self.conf.no_glass, ..entry("Glass", Do::Glass(self.conf.no_glass)) },
                             line(),
                             entry("Quit Lumen, back to Windows taskbar", Do::Exit),
                         ];

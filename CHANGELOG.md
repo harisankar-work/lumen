@@ -2,6 +2,17 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.5 (30 December 2026)
+
+### Changed
+- **Two new names.** The page with every app is now called **All apps**, and the glass switch is called **Glass**. They work as before.
+
+### New
+- **Credits and licences** in the sun menu shows everybody whose free work is part of Lumen.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it once. Your settings and battery history stay.
+
 ## 0.3.4 (27 December 2026)
 
 ### Better
@@ -53,7 +64,7 @@ Quit Lumen, replace `Lumen.exe` with the new one, and open it. Your settings and
 
 ### New
 - **Music player.** The song that plays is in the bar. Click it for the cover, the buttons and a progress bar you can drag. Tested with Apple Music and with YouTube in Chrome and Edge.
-- **Second screen.** Every screen gets its own bar. Hold the pointer at the bottom edge of a screen to bring the dock there. Menus, Search and Launchpad open on the screen you are using.
+- **Second screen.** Every screen gets its own bar. Hold the pointer at the bottom edge of a screen to bring the dock there. Menus, Search and All apps open on the screen you are using.
 - **Keyboard language.** The bar shows it if you have more than one. Click it to switch.
 - **Do Not Disturb.** A button in Control Centre that switches the Windows setting.
 - **Keep awake.** A button in Control Centre that stops the screen and the PC from sleeping on their own. It ends when you quit Lumen.
@@ -69,8 +80,8 @@ Quit Lumen, replace `Lumen.exe` with the new one, and open it. Your settings and
 ## 0.2.0 (27 December 2026)
 
 ### New
-- **Turn the glass off.** Click the sun icon and choose **Liquid glass**. Everything becomes solid and plain. Choose it again to bring the glass back.
-- **Easier to quit.** **Quit Lumen, back to Windows taskbar** is now in the sun menu, in the menu of the empty part of the top bar, and in the menu of the dock's own buttons (Search, Launchpad, Task Manager and Recycle Bin). You can also type "quit" in Search.
+- **Turn the glass off.** Click the sun icon and choose **Glass**. Everything becomes solid and plain. Choose it again to bring the glass back.
+- **Easier to quit.** **Quit Lumen, back to Windows taskbar** is now in the sun menu, in the menu of the empty part of the top bar, and in the menu of the dock's own buttons (Search, All apps, Task Manager and Recycle Bin). You can also type "quit" in Search.
 - **A message after a crash.** If Lumen crashes or freezes, it tells you and offers to open again.
 
 ### Safer
@@ -84,4 +95,4 @@ Quit Lumen, replace `Lumen.exe` with the new one, and open it. Your settings and
 
 ## 0.1.0 (27 December 2026)
 
-First release: menu bar, liquid glass dock, Search, Task Manager, Control Centre, battery card, Launchpad, Quick Look and calendar.
+First release: menu bar, glass dock, Search, Task Manager, Control Centre, battery card, All apps, Quick Look and calendar.

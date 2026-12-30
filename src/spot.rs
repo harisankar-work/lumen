@@ -264,8 +264,8 @@ impl Spot {
         if ["control centre", "controls", "volume", "brightness", "wifi", "wi-fi"].iter().any(|n| score(n, &q) >= 80) {
             rows.push(row("Control Centre", "Sound, brightness, Wi-Fi, battery saver", Pic::Glyph('\u{E9E9}', 0x4a4a58), Do::Controls(false), 90));
         }
-        if score("launchpad", &q) >= 80 {
-            rows.push(row("Launchpad", "All apps", Pic::Glyph('\u{E80A}', 0x59627a), Do::Pad, 95));
+        if q.len() > 2 && score("all apps", &q) >= 80 {
+            rows.push(row("All apps", "Every app on pages", Pic::Glyph('\u{E80A}', 0x59627a), Do::Pad, 95));
         }
         if score("calendar", &q) >= 80 {
             rows.push(row("Show calendar", "Lumen", Pic::Glyph('\u{E787}', 0xd94f45), Do::Calendar, 90));

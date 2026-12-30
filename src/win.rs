@@ -43,6 +43,7 @@ pub enum Do {
     Order(Vec<sys::App>),
     Theme(u8),
     Keys(&'static [u16]),
+    Credits,
     Exit,
     Ctl(crate::ctl::Cmd),
     Controls(bool),

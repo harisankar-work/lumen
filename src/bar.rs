@@ -363,7 +363,7 @@ mod tests {
         // A small slip off the bar.
         assert!(!c.look(false, false, ms(800)) && !c.look(false, false, ms(1100)) && !c.look(true, false, ms(1150)));
         assert!(!c.look(false, false, ms(1200)) && c.look(false, false, ms(1600)) && !c.out);
-        // Launchpad does not wait.
+        // All apps does not wait.
         assert!(c.look(false, true, ms(1700)) && c.out && !c.look(false, true, ms(9000)));
     }
 }

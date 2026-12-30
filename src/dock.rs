@@ -23,7 +23,7 @@ const FOOT: f32 = 7.0;
 const GROW: f32 = 0.55;
 const REACH: f32 = 138.0;
 const VIEW: f32 = 190.0;
-/// What comes before the programs: Search and Launchpad.
+/// What comes before the programs: Search and All apps.
 const LEAD: usize = 2;
 const MOVE: Spring = Spring::new(19.0, 0.82);
 
@@ -210,7 +210,7 @@ impl Dock {
             return Ok(());
         }
         let plain = |kind, name: &str| (kind, App { id: format!("lumen:{name}"), name: name.into(), launch: String::new() }, true);
-        let mut want = vec![plain(Kind::Search, "Search"), plain(Kind::Pad, "Launchpad")];
+        let mut want = vec![plain(Kind::Search, "Search"), plain(Kind::Pad, "All apps")];
         want.extend(pins.iter().map(|a| (Kind::App, a.clone(), true)));
         // Windows come front to back; new apps should join at the end and then stay where they are.
         let mut extra: Vec<&App> = vec![];

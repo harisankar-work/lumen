@@ -1,6 +1,6 @@
 # Lumen
 
-A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid glass dock, a search field, a task manager and more, all in **one exe of about 1.8 MB** with nothing to install.
+A light desktop for Windows 11, written in Rust. A menu bar, a glass dock, a search field, a task manager and more, all in **one exe of about 1.8 MB** with nothing to install.
 
 [**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest) · [What's new](CHANGELOG.md)
 
@@ -18,7 +18,7 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 | **Task manager** | What is running and what it uses, quitting apps, startup programs |
 | **Control Centre** | Wi-Fi, Bluetooth, sound, brightness, Do Not Disturb, keep awake, aeroplane mode, night light, battery saver |
 | **Battery card** | Level, time left or time to full, battery health, connected Bluetooth devices, last 12 hours |
-| **Launchpad** | Every app on pages over the whole screen, with touchpad swipes |
+| **All apps** | Every app on pages over the whole screen, with touchpad swipes |
 | **Quick Look** | Press Space on a file in Explorer to see pictures, PDFs, Word and Excel files, and videos |
 | **Calendar** | A month at a glance under the clock |
 
@@ -40,9 +40,9 @@ A light, Mac-style desktop for Windows 11, written in Rust. A menu bar, a liquid
 
 ![Task manager](docs/task-manager.png)
 
-**Launchpad**
+**All apps**
 
-![Launchpad](docs/launchpad.png)
+![All apps](docs/all-apps.png)
 
 **With the glass turned off**
 
@@ -90,7 +90,7 @@ Get-FileHash .\Lumen.exe
 - **Hide the bar all the time:** sun icon, then **Always hide the top bar until needed**.
 - **Hide the Dock:** sun icon, then **Always hide the Dock until needed**. Without the tick it always stays, and maximised windows end above it.
 - **Start with Windows:** sun icon, then **Start Lumen with Windows**. This makes a sign-in task called `Lumen`; clicking it again removes the task.
-- **Turn the glass off:** sun icon, then **Liquid glass**. Everything becomes solid and plain.
+- **Turn the glass off:** sun icon, then **Glass**. Everything becomes solid and plain.
 - **Quit:** sun icon, then **Quit Lumen, back to Windows taskbar**. It is also in the menu when you right-click the empty part of the top bar or the dock's own buttons, or type "quit" in Search.
 
 ## Remove
@@ -132,7 +132,9 @@ The exe is then `target\release\lumen.exe`.
 
 ## Credits
 
-The glass is drawn with three MIT-licensed crates from [Smooth](https://github.com/fursonek/smooth); see [NOTICE.md](NOTICE.md). The battery card was inspired by the design of [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor); none of its code is used.
+The glass is drawn with three MIT-licensed crates from [Smooth](https://github.com/fursonek/smooth); see [NOTICE.md](NOTICE.md). All other parts are in [CREDITS.txt](CREDITS.txt), which is also in the app. The battery card was inspired by the design of [BatteryHub](https://github.com/ferloom/Wireless-Device-Battery-Monitor); none of its code is used.
+
+Lumen is an independent project. It is not connected with, or approved by, Apple or Microsoft. Product names belong to their owners.
 
 ## Licence
 

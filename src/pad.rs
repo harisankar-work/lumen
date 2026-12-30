@@ -1,4 +1,4 @@
-//! Launchpad: every app on pages of glass over the whole screen.
+//! All apps: every app on pages of glass over the whole screen.
 use crate::sys::App;
 use crate::win::*;
 use smooth_compose::glass::ui_color;
@@ -88,7 +88,7 @@ impl Pad {
         let top = (crate::bar::TALL * u).round();
         let r = rect(ui.screen.x, ui.screen.y + top, ui.screen.w, ui.screen.h - top);
         let ex = WINDOW_EX_STYLE(LAYER.0 & !WS_EX_NOACTIVATE.0);
-        let over = Overlay::new(ui, create(APP, "Lumen Launchpad", ex, WS_POPUP, r)?)?;
+        let over = Overlay::new(ui, create(APP, "Lumen All apps", ex, WS_POPUP, r)?)?;
         let glass = Glass::new(&ui.gfx, (r.w, r.h))?;
         glass.move_to(Shape { rect: rect(-2.0, -2.0, r.w + 4.0, r.h + 4.0), radius: 0.0 }, None)?;
         over.root.Children()?.InsertAtTop(&glass.root)?;
