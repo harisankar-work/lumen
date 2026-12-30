@@ -4,9 +4,9 @@ A light desktop for Windows 11, written in Rust. A menu bar, a glass dock, a sea
 
 [**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest) · [What's new](CHANGELOG.md)
 
-[![Lumen in 41 seconds: the dock, Search, All apps, Control Centre, music, calendar and task manager](docs/demo.webp)](docs/demo.mp4)
+[![Lumen in 41 seconds: the dock, Search, All apps, Control Centre, music, calendar and task manager](docs/demo.webp)](docs/demo.webp)
 
-[Watch the video in full size](docs/demo.mp4) (41 seconds, no sound, shown with sample data)
+Shown with sample data. [Download the video in Full HD](https://github.com/harisankar-work/lumen/raw/main/docs/demo.mp4) (4.7 MB, no sound)
 
 ## What is in it
 
