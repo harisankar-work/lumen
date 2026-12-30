@@ -2,6 +2,14 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.7 (30 December 2026)
+
+### Fixed
+- **Lumen now opens on every Windows 11 PC.** Before, it needed a Microsoft file (`VCRUNTIME140.dll`) that a new PC may not have, and there it showed an error instead of opening. That part is now inside `Lumen.exe`, which is a little bigger for it: about 2 MB.
+
+### To update
+If Lumen already works for you, nothing else changes. Quit Lumen, replace `Lumen.exe` with the new one, and open it once. Your settings and battery history stay.
+
 ## 0.3.6 (30 December 2026)
 
 ### New

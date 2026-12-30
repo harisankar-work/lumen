@@ -1,6 +1,6 @@
 # Lumen
 
-A light desktop for Windows 11, written in Rust. A menu bar, a glass dock, a search field, a task manager and more, all in **one exe of about 1.8 MB** with nothing to install.
+A light desktop for Windows 11, written in Rust. A menu bar, a glass dock, a search field, a task manager and more, all in **one exe of about 2 MB** with nothing to install.
 
 [**Download Lumen.exe**](https://github.com/harisankar-work/lumen/releases/latest) · [What's new](CHANGELOG.md)
 

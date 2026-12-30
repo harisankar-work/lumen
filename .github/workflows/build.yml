@@ -39,6 +39,11 @@ jobs:
       - name: Build
         run: cargo "+$env:RUST_VERSION" build --release --locked
 
+      - name: Check that it needs no Visual C++ files
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD/target/release/lumen.exe"))
+          if ($text -match "(?i)vcruntime|msvcp|api-ms-win-crt") { throw "Lumen.exe needs $($Matches[0])" }
+
       - name: Collect
         run: |
           New-Item -ItemType Directory out | Out-Null
