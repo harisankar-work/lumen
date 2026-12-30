@@ -390,6 +390,9 @@ impl Pad {
         }
         Ok(())
     }
+    pub fn app_at(&self, x: f32, y: f32) -> Option<App> {
+        self.at(x, y).and_then(|i| self.list.get(i)).cloned()
+    }
     pub fn click(&mut self, ui: &mut Ui, x: f32, y: f32) -> Result<Do> {
         if let Some(i) = (0..self.pages.len()).find(|i| self.pages.len() > 1 && self.dot(*i).contains(x, y)) {
             self.turn(ui, i)?;

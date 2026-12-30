@@ -78,6 +78,7 @@ Get-FileHash .\Lumen.exe
 ## Use
 
 - **Search:** `Alt + Space`. If another program already uses that, Lumen takes `Ctrl + Space` or `Ctrl + Alt + Space`.
+- **Keep an app in the Dock:** right-click it in the Dock, in Search or in **All apps**, then **Keep in Dock**. Do it again to take it out. You can also drag a program or a shortcut onto the Dock.
 - **Quick Look:** select a file and press `Space`. `Esc` closes it.
 - **Task manager:** in the menu under the sun icon, or open `Lumen.exe` a second time.
 - **Battery card:** click the battery. Right-click it for the Windows power settings.

@@ -468,6 +468,16 @@ impl Spot {
         }
         Ok(())
     }
+    /// The app of a row, and what a click there does.
+    pub fn app_at(&self, x: f32, y: f32) -> Option<(App, Do)> {
+        let d = &self.rows[self.row_at(x, y)?].does;
+        let a = match d {
+            Do::Launch(a) => a,
+            Do::Activate(h) => &self.wins.iter().find(|w| w.hwnd == *h)?.app,
+            _ => return None,
+        };
+        (!a.launch.is_empty()).then(|| (a.clone(), d.clone()))
+    }
     /// `Nothing` closes it: a click beside the glass.
     pub fn click(&self, x: f32, y: f32) -> Option<Do> {
         if let Some(i) = self.row_at(x, y) {

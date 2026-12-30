@@ -529,6 +529,31 @@ pub fn installed() -> Vec<App> {
     out
 }
 
+/// The same program under the name that its windows have: the path of its file. Otherwise it would
+/// be in the Dock twice while it runs. One that is started with more than its file stays as it is.
+pub fn for_dock(a: &App) -> App {
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
+    if !a.id.starts_with("shell:") || a.id.contains('!') {
+        return a.clone();
+    }
+    let to = unsafe {
+        SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(&a.launch), None).ok().and_then(|i| {
+            let get = |k| i.GetString(k).ok().and_then(|p| take(p)).unwrap_or_default();
+            Some(get(&PKEY_Link_TargetParsingPath)).filter(|_| {
+                // Browsers note where they were started from; that changes nothing.
+                matches!(get(&PKEY_Link_Arguments).trim(), "" | "--source-shortcut-location=start-menu")
+            })
+        })
+    };
+    let to = to.unwrap_or_default();
+    let to = if a.id.ends_with("\\microsoft.windows.explorer") { std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()) + "\\explorer.exe" } else { to };
+    if to.to_lowercase().ends_with(".exe") && std::path::Path::new(&to).exists() {
+        App { id: to.to_lowercase(), launch: to, name: a.name.clone() }
+    } else {
+        a.clone()
+    }
+}
+
 /// What is pinned to the Windows taskbar, for a first set of icons.
 /// The program a file dropped on the dock stands for.
 pub fn dropped(path: &str) -> Option<App> {
@@ -949,6 +974,19 @@ mod tests {
         println!("mic sessions {:?} in {:?}", crate::ctl::recorders(), t.elapsed());
         println!("mic {:?} camera {:?}", super::users("microphone"), super::users("webcam"));
         println!("{:?}", super::keyboards(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize));
+    }
+    #[test]
+    #[ignore]
+    fn names_for_the_dock() {
+        unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).unwrap() };
+        let all = super::installed();
+        let t = std::time::Instant::now();
+        let new: Vec<_> = all.iter().map(super::for_dock).collect();
+        println!("{} apps, {:?} each", all.len(), t.elapsed() / all.len() as u32);
+        for (a, b) in all.iter().zip(&new) {
+            println!("{} | {} | {}", a.name, a.launch.trim_start_matches("shell:AppsFolder\\"), if a.id == b.id { "same" } else { &b.launch });
+            assert_eq!(super::for_dock(b), *b);
+        }
     }
     #[test]
     fn counts_in_titles() {

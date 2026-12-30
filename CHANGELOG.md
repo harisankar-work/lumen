@@ -2,6 +2,14 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.6 (30 December 2026)
+
+### New
+- **Keep in Dock from Search and All apps.** Right-click an app there and choose **Keep in Dock**. Before, you had to open the app first.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it once. Your settings and battery history stay.
+
 ## 0.3.5 (30 December 2026)
 
 ### Changed

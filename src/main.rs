@@ -247,6 +247,10 @@ struct Lumen {
     tracked: isize,
     high: u16,
     taskbar_away: bool,
+    /// The menu belongs to Search or All apps, which stay open behind it.
+    behind: bool,
+    /// The click that closed that menu does nothing else.
+    spent: bool,
     /// The strip other windows keep off, for the Dock.
     kept: Option<RECT>,
     /// Whether somebody looks out for the pointer at the upper edge.
@@ -344,6 +348,8 @@ impl Lumen {
             tracked: 0,
             high: 0,
             taskbar_away: false,
+            behind: false,
+            spent: false,
             kept: None,
             calling: false,
             after: vec![],
@@ -835,6 +841,20 @@ impl Lumen {
         self.alone()?;
         self.menu.open(&self.ui, items, x, y, up)
     }
+    /// For an app in Search or All apps. Those stay open.
+    fn app_menu(&mut self, a: App, open: Do) -> Result<()> {
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        let a = sys::for_dock(&a);
+        let on = self.pins.iter().any(|p| p.id == a.id);
+        let items = vec![entry("Open", open), line(), Entry { ticked: on, ..entry("Keep in Dock", Do::Pin(a, !on)) }];
+        let up = p.y as f32 > self.ui.screen.bottom() - 150.0 * self.ui.scale;
+        self.menu.open(&self.ui, items, p.x, p.y, up)?;
+        (self.behind, self.spent) = (self.menu.shown, false);
+        Ok(())
+    }
     /// One thing open at a time. They do not hear that the keyboard goes to another of ours while
     /// we are busy here, so they have to be told.
     fn alone(&mut self) -> Result<()> {
@@ -1033,6 +1053,18 @@ impl Lumen {
         let _ = self.look.send(Ask::All);
         self.spot.open(&mut self.ui, self.wins.clone(), self.groups.clone())
     }
+    /// Chosen in the menu.
+    fn picked(&mut self, d: Do) -> Result<()> {
+        if self.behind && !self.menu.shown {
+            self.behind = false;
+            if matches!(d, Do::Launch(_) | Do::Activate(_)) {
+                self.pad.close()?;
+                self.spot.close()?;
+                self.trim_at = Some(Instant::now() + Duration::from_secs(20));
+            }
+        }
+        self.act(d)
+    }
     fn chosen(&mut self, d: Do) -> Result<()> {
         self.spot.close()?;
         self.trim_at = Some(Instant::now() + Duration::from_secs(20));
@@ -1186,13 +1218,23 @@ impl Lumen {
                 WM_MOUSELEAVE => self.menu.moved(&self.ui, -1.0, -1.0)?,
                 WM_LBUTTONUP | WM_RBUTTONUP => {
                     let d = self.menu.click(&self.ui, x, y)?;
-                    self.act(d)?;
+                    self.picked(d)?;
                 }
                 WM_KEYDOWN => {
                     let d = self.menu.key(&self.ui, w.0 as u16)?;
-                    self.act(d)?;
+                    self.picked(d)?;
                 }
-                WM_ACTIVATE if w.0 & 0xffff == 0 => self.menu.close(false)?,
+                WM_ACTIVATE if w.0 & 0xffff == 0 => {
+                    self.menu.close(false)?;
+                    if std::mem::take(&mut self.behind) {
+                        if l.0 == self.pad.hwnd().0 as isize || l.0 == self.spot.hwnd().0 as isize {
+                            self.spent = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 };
+                        } else {
+                            self.pad.close()?;
+                            self.spot.close()?;
+                        }
+                    }
+                }
                 WM_CLOSE => self.menu.close(true)?,
                 _ => return Ok(None),
             }
@@ -1201,6 +1243,7 @@ impl Lumen {
         // The bar and the Dock never take the keyboard, so a click there has to be noticed.
         if self.menu.shown && matches!(m, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
             self.menu.close(true)?;
+            self.behind = false;
         }
         if h == self.home {
             if m == SHELL.load(Relaxed) {
@@ -1513,6 +1556,13 @@ impl Lumen {
             let was = self.pad.shown;
             match m {
                 WM_MOUSEMOVE => self.pad.moved(&self.ui, x, y)?,
+                WM_LBUTTONUP if std::mem::take(&mut self.spent) => {}
+                WM_RBUTTONUP => {
+                    self.spent = false;
+                    if let Some(a) = self.pad.app_at(x, y) {
+                        self.app_menu(a.clone(), Do::Launch(a))?;
+                    }
+                }
                 WM_LBUTTONUP => {
                     let d = self.pad.click(&mut self.ui, x, y)?;
                     self.act(d)?;
@@ -1607,6 +1657,13 @@ impl Lumen {
                     self.fast();
                 }
                 WM_MOUSEMOVE => self.spot.moved(&mut self.ui, x, y)?,
+                WM_LBUTTONUP if std::mem::take(&mut self.spent) => {}
+                WM_RBUTTONUP => {
+                    self.spent = false;
+                    if let Some((a, d)) = self.spot.app_at(x, y) {
+                        self.app_menu(a, d)?;
+                    }
+                }
                 WM_LBUTTONUP => {
                     if let Some(d) = self.spot.click(x, y) {
                         self.chosen(d)?;
