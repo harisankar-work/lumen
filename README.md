@@ -60,6 +60,18 @@ The pictures show the real app with sample data: the apps, devices, network and 
 
 ## Install
 
+Pick one way.
+
+**With winget.** Open Terminal and run:
+
+```powershell
+winget install harisankar-work.Lumen
+```
+
+Then open a new Terminal window and type `lumen`. If winget cannot find it, run `winget source update` and try again.
+
+**By hand.**
+
 1. Download `Lumen.exe` from the [latest release](https://github.com/harisankar-work/lumen/releases/latest).
 2. Put it in a folder you want to keep it in and open it.
 
@@ -98,7 +110,7 @@ Get-FileHash .\Lumen.exe
 
 ## Remove
 
-Quit Lumen, delete `Lumen.exe`, and delete the folder `%LOCALAPPDATA%\Lumen`, which holds its settings and battery history. If you turned on starting with Windows, turn that off first.
+Quit Lumen, delete `Lumen.exe` (or run `winget uninstall harisankar-work.Lumen` if you installed it with winget), and delete the folder `%LOCALAPPDATA%\Lumen`, which holds its settings and battery history. If you turned on starting with Windows, turn that off first.
 
 ## Code signing policy
 
