@@ -2,6 +2,17 @@
 
 What changed in each version of Lumen, newest first.
 
+## 0.3.8 (2 January 2027)
+
+### Fixed
+- **Quitting Lumen no longer waits for the graphics driver to tidy up.** On one PC with Intel graphics, Lumen crashed in that step after running for more than a day. The taskbar came back, but Lumen said that it had stopped because of a problem. It now saves everything, brings the taskbar back and ends at once.
+
+### New
+- **Ready for the Microsoft Store.** Lumen can now also run as a Store app, under the name Lumen Dock. It is not in the Store yet. For `Lumen.exe` nothing changes.
+
+### To update
+Quit Lumen, replace `Lumen.exe` with the new one, and open it once. Your settings and battery history stay.
+
 ## 0.3.7 (30 December 2026)
 
 ### Fixed

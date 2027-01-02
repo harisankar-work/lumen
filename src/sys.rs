@@ -662,6 +662,17 @@ pub fn startups() -> Vec<Startup> {
     out.sort_by_key(|s| (!s.on, s.name.to_lowercase()));
     out
 }
+/// Writes bytes to the user's part of the registry. What the Store version writes itself ends up
+/// in a copy that Windows never looks at, so there a tool of Windows does it.
+pub fn put(key: &str, name: &str, b: &[u8]) -> bool {
+    if crate::win::packaged() {
+        use std::os::windows::process::CommandExt;
+        let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
+        let reg = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\reg.exe");
+        return std::process::Command::new(reg).args(["add", &format!(r"HKCU\{key}"), "/v", name, "/t", "REG_BINARY", "/d", &hex, "/f"]).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success());
+    }
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_BINARY.0, Some(b.as_ptr() as _), b.len() as u32).is_ok() }
+}
 /// The same switch as in Task Manager; the entry itself is never touched.
 pub fn set_startup(s: &Startup, on: bool) -> bool {
     if s.shared {
@@ -669,7 +680,7 @@ pub fn set_startup(s: &Startup, on: bool) -> bool {
     }
     let mut b = [0u8; 12];
     b[0] = if on { 2 } else { 3 };
-    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(format!("{APPROVED}{}", s.key)), &HSTRING::from(&s.name), REG_BINARY.0, Some(b.as_ptr() as _), 12).is_ok() }
+    put(&format!("{APPROVED}{}", s.key), &s.name, &b)
 }
 /// Lumen starts from a task of its own at sign-in. What is in Windows' startup list is started one
 /// after the other, some of it half a minute after the desktop is there.
@@ -712,10 +723,40 @@ fn add_task() -> Result<()> {
 fn listed() -> bool {
     reg_bytes(HKEY_CURRENT_USER, RUN, "Lumen").is_some()
 }
+/// The Store version has an entry in Windows' own list of startup apps instead. `None` only asks.
+/// On a thread of its own, because waiting is not allowed on the one with the windows.
+fn store_start(set: Option<bool>) -> bool {
+    use windows::ApplicationModel::{StartupTask, StartupTaskState as S};
+    let go = move || -> Result<bool> {
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        }
+        let t = StartupTask::GetAsync(&HSTRING::from("Lumen"))?.join()?;
+        match set {
+            Some(true) => {
+                // Once it was switched off in Windows' settings, only the person can switch it on again.
+                if t.RequestEnableAsync()?.join()? == S::DisabledByUser {
+                    launch("ms-settings:startupapps", "");
+                }
+            }
+            Some(false) => t.Disable()?,
+            None => {}
+        }
+        Ok(matches!(t.State()?, S::Enabled | S::EnabledByPolicy))
+    };
+    std::thread::spawn(go).join().is_ok_and(|r| r.unwrap_or(false))
+}
 pub fn autostart() -> bool {
+    if crate::win::packaged() {
+        return store_start(None);
+    }
     listed() || tasks().and_then(|f| unsafe { f.GetTask(&task_name()) }).is_ok()
 }
 pub fn set_autostart(on: bool) {
+    if crate::win::packaged() {
+        store_start(Some(on));
+        return;
+    }
     unsafe {
         if on && add_task().is_err() {
             let v = wide(&format!("\"{}\"", std::env::current_exe().unwrap_or_default().display()));
@@ -730,6 +771,9 @@ pub fn set_autostart(on: bool) {
 }
 /// Up to 0.3.3 it was in the startup list. If it is, and has not been switched off there, move it.
 pub fn renew_autostart() {
+    if crate::win::packaged() {
+        return;
+    }
     let off = reg_bytes(HKEY_CURRENT_USER, &format!("{APPROVED}Run"), "Lumen").is_some_and(|b| b.first().is_some_and(|b| b & 1 == 1));
     if listed() && !off {
         set_autostart(true);

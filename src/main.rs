@@ -758,8 +758,7 @@ impl Lumen {
                 }
                 // Another screen or size: starting over is simplest, and quick.
                 if screens() != self.screens {
-                    if let Ok(e) = std::env::current_exe() {
-                        let _ = std::process::Command::new(e).args(["--after", &std::process::id().to_string(), if ctl::awake() { "awake" } else { "" }]).spawn();
+                    if again(&["--after", &std::process::id().to_string(), if ctl::awake() { "awake" } else { "" }]) {
                         self.act(Do::Exit)?;
                     }
                 }
@@ -1835,6 +1834,7 @@ fn dark_menus(dark: bool) {
 }
 
 fn main() -> Result<()> {
+    settle();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = args.first().map(String::as_str).unwrap_or("");
     let pid = args.get(1).and_then(|p| p.parse::<u32>().ok());
@@ -1854,7 +1854,8 @@ fn main() -> Result<()> {
                 }
             }
             // The desktop is being set up at the same time. The taskbar has to be there first.
-            ("--signin", _) => {
+            // The Store version is not told that it was started at sign-in.
+            (a, _) if a == "--signin" || (a.is_empty() && packaged()) => {
                 let t = Instant::now();
                 while !taskbar_ready() && t.elapsed() < Duration::from_secs(20) {
                     std::thread::sleep(Duration::from_millis(20));
@@ -1961,6 +1962,9 @@ fn main() -> Result<()> {
             }
         });
         restore_taskbar();
+        // Everything is saved. An ordinary end would let every graphics driver tidy up first, and
+        // Intel's has crashed there: the person quits, and is told that Lumen had a problem.
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     Ok(())
 }

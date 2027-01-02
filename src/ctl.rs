@@ -322,10 +322,9 @@ fn night() -> Option<bool> {
     night_of(&night_data()?)
 }
 fn set_night(on: bool) -> Option<()> {
-    use windows::Win32::System::Registry::*;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     let d = night_with(&night_data()?, on, now)?;
-    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, NIGHT, w!("Data"), REG_BINARY.0, Some(d.as_ptr() as _), d.len() as u32).ok().ok() }
+    crate::sys::put(&unsafe { NIGHT.to_string() }.ok()?, "Data", &d).then_some(())
 }
 fn name() -> Option<String> {
     let p = windows::Networking::Connectivity::NetworkInformation::GetInternetConnectionProfile().ok()?;

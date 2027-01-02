@@ -372,6 +372,43 @@ fn bar_state(set: Option<u32>) -> u32 {
         }
     }
 }
+/// The name Windows knows the Store version by. `None` for a plain `Lumen.exe`.
+pub fn family() -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
+    let (mut b, mut n) = ([0u16; 256], 256u32);
+    unsafe { GetCurrentPackageFamilyName(&mut n, Some(PWSTR(b.as_mut_ptr()))) }.ok().ok()?;
+    Some(String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]))
+}
+pub fn packaged() -> bool {
+    static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *P.get_or_init(|| family().is_some())
+}
+/// What the Store version writes to AppData goes to a copy that only it sees. The guard runs
+/// outside of it and would not find the note about the taskbar there, so both are told one folder.
+pub fn settle() {
+    let Some(f) = family() else { return };
+    std::env::set_var("LUMEN_APP", format!("{f}!Lumen"));
+    if std::env::var_os("LUMEN_HOME").is_none() {
+        let d = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
+        std::env::set_var("LUMEN_HOME", d.join("Packages").join(f).join("LocalState"));
+    }
+}
+/// Starts Lumen once more. The Store version has to be started as an app, or it would no longer be one.
+pub fn again(args: &[&str]) -> bool {
+    use windows::Win32::System::Com::*;
+    let Ok(me) = std::env::current_exe() else { return false };
+    if let Some(id) = std::env::var("LUMEN_APP").ok().filter(|_| me.with_file_name("AppxManifest.xml").exists()) {
+        let go = || unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+            m.ActivateApplication(&HSTRING::from(id), &HSTRING::from(args.join(" ")), AO_NONE)
+        };
+        if go().is_ok() {
+            return true;
+        }
+    }
+    std::process::Command::new(me).args(args).spawn().is_ok()
+}
 pub fn data_dir() -> std::path::PathBuf {
     let d = std::path::PathBuf::from(std::env::var_os("LUMEN_HOME").unwrap_or_else(|| std::env::var_os("LOCALAPPDATA").unwrap_or_default()));
     let d = if std::env::var_os("LUMEN_HOME").is_some() { d } else { d.join("Lumen") };
@@ -483,7 +520,7 @@ pub fn guard(pid: u32) {
         let t = if hung { "Lumen stopped responding and was closed." } else { "Lumen stopped because of a problem." };
         let t = HSTRING::from(format!("{t}\n\nThe Windows taskbar is back. Open Lumen again?"));
         if unsafe { MessageBoxW(None, &t, w!("Lumen"), MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST) } == IDYES {
-            let _ = std::env::current_exe().and_then(|e| std::process::Command::new(e).spawn());
+            again(&[]);
         }
     }
 }
